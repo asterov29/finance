@@ -251,7 +251,7 @@ small.usd{display:block;font-size:11px;font-weight:500;color:var(--muted);margin
       <div style="height:12px"></div>
       <button class="btn" id="cfgSave">Зберегти і підключитись</button>
       <p class="muted">Без URL застосунок працює в демо-режимі з тестовими даними.</p>
-      <p class="muted">Версія застосунку: 34</p>
+      <p class="muted">Версія застосунку: 35</p>
     </div>
     <div class="card">
       <h3>Імпорт виписки Приват24</h3>
@@ -505,8 +505,10 @@ async function flush(){
     const res = await api('batch',{items});
     const failed = [];
     (res||[]).forEach((r,i)=>{ if(!r.ok) failed.push(items[i]); });
-    queue = queue.slice(items.length).concat([]); // успішні знято
-    if (failed.length) toast('Не збереглось: '+failed.length+' (див. консоль)'), console.warn(failed);
+    // невдалі лишаються в черзі (до 5 спроб): сервер міг бути зайнятий
+    const again=failed.filter(it=>(it.tries=(it.tries||0)+1)<5), lost=failed.length-again.length;
+    queue = again.concat(queue.slice(items.length));
+    if (lost) toast('Не збереглось: '+lost+'. Внесіть ще раз'), console.warn(failed);
     saveQueue();
     loadDict().then(render).catch(()=>{}); // оновити залишки рахунків
     return true;
