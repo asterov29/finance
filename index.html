@@ -216,6 +216,9 @@ small.usd{display:block;font-size:11px;font-weight:500;color:var(--muted);margin
     </div>
     <div class="card"><h3 id="trendTtl">Доходи і витрати</h3><div class="chart"><canvas id="cTrend"></canvas></div></div>
     <div class="card"><h3 id="saveTtl">Накопичення</h3><div class="chart"><canvas id="cSave"></canvas></div></div>
+    <div class="card"><h3 id="capTtl">Капітал, $</h3><div class="muted" id="capSub"></div><div class="chart"><canvas id="cCap"></canvas></div><div class="muted" id="capNote" style="margin-top:6px"></div></div>
+    <div class="card"><h3 id="rateTtl">Частка заощаджень</h3><div class="muted" id="rateSub"></div><div class="chart"><canvas id="cRate"></canvas></div></div>
+    <div class="card" id="fcCard"><h3 id="fcTtl">Прогноз</h3><table class="tbl" id="fcTbl" style="width:100%"></table><div class="muted" id="fcNote" style="margin-top:6px"></div></div>
     <div class="card per-long"><h3 id="sExpTtl">Витрати по категоріях</h3><div class="chart"><canvas id="cStackE"></canvas></div><div class="legend" id="lgE"></div></div>
     <div class="card per-long"><h3 id="sIncTtl">Доходи по джерелах</h3><div class="chart"><canvas id="cStackI"></canvas></div><div class="legend" id="lgI"></div></div>
     <div class="card">
@@ -239,7 +242,7 @@ small.usd{display:block;font-size:11px;font-weight:500;color:var(--muted);margin
       <div style="height:12px"></div>
       <button class="btn" id="cfgSave">Зберегти і підключитись</button>
       <p class="muted">Без URL застосунок працює в демо-режимі з тестовими даними.</p>
-      <p class="muted">Версія застосунку: 32</p>
+      <p class="muted">Версія застосунку: 33</p>
     </div>
     <div class="card">
       <h3>Імпорт виписки Приват24</h3>
@@ -468,7 +471,7 @@ function demoApi(action,p){
     LS.set('demoDb4',db); return p.items.map(()=>({ok:true})); }
 }
 function makeDemo(){
-  const dict={mainCurrency:'UAH',rates:{USD:41.5,EUR:48.5},accounts:[{name:'Готівка',currency:'UAH',balance:3200},{name:'Картка',currency:'UAH',balance:18450},{name:'Зарплатна',currency:'UAH',balance:9300},{name:'Кредитка',currency:'UAH',balance:-2100},{name:'Долари',currency:'USD',balance:1500,show:false},{name:'Євро',currency:'EUR',balance:800,show:false},{name:'Брокер',currency:'USD',balance:2500,show:false}],
+  const dict={mainCurrency:'UAH',rates:{USD:41.5,EUR:48.5},accounts:[{name:'Готівка',currency:'UAH',balance:3200},{name:'Картка',currency:'UAH',balance:18450},{name:'Зарплатна',currency:'UAH',balance:9300},{name:'Кредитка',currency:'UAH',balance:-2100},{name:'Долари',currency:'USD',balance:1500,show:false},{name:'Євро',currency:'EUR',balance:800,show:false},{name:'Брокер',currency:'USD',balance:14000,show:false}],
     expense:[['Продукти',8000],['Кафе',2500],['Транспорт',1200],['Квартира',6000],['Розваги',2000],['Послуги',1500],['Покупки',0],['Інше',0],['Машина',3000],['Здоров’я',1000],['Подорожі',0],['Без категорії',0]].map(([n,l])=>({name:n,currency:'UAH',limit:l})),
     income:[['Зарплата',40000],['Фриланс',8000],['Оренда',5000],['Подарунки',0],['Інше',0]].map(([n,l],i)=>({name:n,currency:'UAH',limit:l,show:i<3}))};
   const tx=[]; const now=new Date(); const samples=[['Продукти','супермаркет',[150,700]],['Кафе','кава',[60,180]],['Розваги','кіно',[200,500]],['Послуги','мобільний',[200,200]],['Машина','пальне',[400,1200]],['Покупки','одяг',[300,1500]],['Здоров’я','аптека',[80,300]],['Транспорт','таксі',[100,250]]];
@@ -619,6 +622,63 @@ function baseOpts(){
     scales:{x:{grid:{display:false},ticks:{color:m,maxRotation:0,autoSkip:true,font:{size:10}}},y:{grid:{color:g},border:{display:false},ticks:{color:m,font:{size:10},callback:v=>fmtK(v)}}}};
 }
 
+// ---------- капітал, частка заощаджень, прогноз ----------
+const usd$ = v => (v<0?'−':'')+'$'+Math.round(Math.abs(v));
+function capNow(){ const R=(dict&&dict.rates)||{}; if(!R.USD) return null; let x=0;
+  for(const a of dict.accounts){ if(a.inBalance===false||!a.balance) continue; const r=a.currency==='UAH'?1:R[a.currency]; if(!r) return null; x+=a.balance*r; } return x/R.USD; }
+function rateOf(m){ const h=(dict&&dict.usdHist)||{}; if(h[m]) return h[m]; const ks=Object.keys(h).sort(); if(ks.length&&m<ks[0]) return h[ks[0]]; return usdRate(); }
+// Капітал на кінець місяця: сьогодні — залишки, далі назад — збережені знімки, до першого знімка — мінус накопичення в $
+function capitalSeries(){
+  const now=capNow(); if(now===null||!stats||!stats.length) return null;
+  const cur=ym(new Date()); const snap={}; ((dict&&dict.capital)||[]).forEach(r=>{ if(r[0]<cur) snap[r[0]]=r[1]; });
+  const net={}; stats.forEach(r=>{ net[r[0]]=(net[r[0]]||0)+(r[1]==='i'?r[3]:-r[3]); });
+  const first=Object.keys(net).sort()[0]; const out={}; let v=now, m=cur;
+  while(m>=first){ if(snap[m]!==undefined) v=snap[m]; out[m]={v, exact: m===cur||snap[m]!==undefined}; v-=(net[m]||0)/rateOf(m); m=shiftMonth(m,-1); }
+  return out;
+}
+function renderCapital(B){
+  const S=capitalSeries(); const cur=ym(new Date());
+  if(!S){ $('#capSub').textContent='Немає курсу НБУ або даних'; return; }
+  const pts=B.map(b=>S[b.t>cur?(b.f<=cur?cur:'-'):b.t]||null); const acc=cssv('--accent');
+  const good=pts.filter(Boolean); const d=good.length>1? good[good.length-1].v-good[0].v : null;
+  $('#capSub').textContent='Зараз '+usd$(S[cur].v)+(d!==null?' · на графіку '+(d>=0?'+':'')+usd$(d):'');
+  const o=baseOpts(), few=B.length<=14; o.layout={padding:{top:few?16:4,right:8}}; o.plugins.valueLabels={show:few,datasets:[0]};
+  o.plugins.tooltip.callbacks={label:c=>' '+usd$(c.parsed.y)+(pts[c.dataIndex]&&!pts[c.dataIndex].exact?' (оцінка)':'')};
+  mkChart('cCap',{type:'line',data:{labels:B.map(b=>b.lbl),datasets:[{label:'Капітал',data:pts.map(p=>p?Math.round(p.v):null),borderColor:acc,backgroundColor:acc,fill:false,tension:.25,borderWidth:2,pointRadius:few?3:0,pointHoverRadius:5,
+    segment:{borderDash:c=>pts[c.p0DataIndex]&&!pts[c.p0DataIndex].exact?[5,4]:undefined}}]},options:o});
+  $('#capNote').textContent=good.some(p=>!p.exact)?'Пунктир — оцінка: сьогоднішній капітал мінус відкладене пізніше, за курсом НБУ того місяця. Зміну вартості активів не враховує.':'';
+}
+function renderRate(B){
+  const cur=ym(new Date()); const V=B.map(b=>{ if(b.f===cur&&b.t===cur) return null; const i=sumIn(b.f,b.t,'i'), e=sumIn(b.f,b.t,'e'); return i>0?Math.round((i-e)/i*100):null; });
+  const D=B.filter(b=>!(b.f===cur&&b.t===cur)); const I=D.reduce((s,b)=>s+sumIn(b.f,b.t,'i'),0), E=D.reduce((s,b)=>s+sumIn(b.f,b.t,'e'),0); const avg=I>0?Math.round((I-E)/I*100):null;
+  $('#rateSub').textContent=(avg===null?'Немає доходів за період':'У середньому '+avg+'% доходу')+(B.some(b=>b.f===cur&&b.t===cur)?' · поточний місяць не рахується, він ще триває':'');
+  const green=cssv('--green'), red=cssv('--red'), few=B.length<=14; const o=baseOpts(); o.layout={padding:{top:few?14:4}}; o.plugins.valueLabels={show:few,datasets:[0]};
+  o.scales.y.ticks.callback=v=>v+'%'; o.scales.y.max=100; const mn=Math.min(0,...V.filter(v=>v!==null)); o.scales.y.min=Math.max(-100,Math.floor(mn/20)*20);
+  o.plugins.tooltip.callbacks={label:c=>' '+c.dataset.label+': '+c.parsed.y+'%'};
+  mkChart('cRate',{data:{labels:B.map(b=>b.lbl),datasets:[{type:'bar',label:'Відкладено',data:V,backgroundColor:V.map(v=>v>=0?green:red),borderRadius:4,maxBarThickness:22,order:2},
+    {type:'line',label:'Середнє',data:B.map(()=>avg),borderColor:cssv('--muted'),borderDash:[4,4],borderWidth:1.5,pointRadius:0,order:1}]},options:o});
+}
+// Прогноз: факт + середнє за 3 останні повні місяці на решту року; наступні 12 міс — середнє за 12 повних місяців
+function forecast(){
+  const now=new Date(), cur=ym(now), y=cur.slice(0,4), prev=shiftMonth(cur,-1);
+  const first=(stats||[]).reduce((a,r)=>r[0]<a?r[0]:a,'9999'); if(first>shiftMonth(cur,-3)) return null;
+  const avg=(n,t)=>sumIn(shiftMonth(cur,-n),prev,t)/n;
+  const days=new Date(now.getFullYear(),now.getMonth()+1,0).getDate(), leftD=(days-now.getDate())/days, leftM=12-(+cur.slice(5));
+  const doneI=cur.slice(5)==='01'?0:sumIn(y+'-01',prev,'i'), doneE=cur.slice(5)==='01'?0:sumIn(y+'-01',prev,'e');
+  const inc=doneI+Math.max(sumIn(cur,cur,'i'),avg(3,'i'))+avg(3,'i')*leftM, exp=doneE+sumIn(cur,cur,'e')+avg(3,'e')*(leftD+leftM);
+  const n=Math.min(12,monthsBetween(first,prev).length);
+  return {y,inc,exp,factI:sumIn(y+'-01',cur,'i'),factE:sumIn(y+'-01',cur,'e'),n,ai:avg(n,'i'),ae:avg(n,'e')};
+}
+function renderForecast(){
+  const F=forecast(); $('#fcCard').classList.toggle('hidden',!F); if(!F) return; const r=usdRate(); const u=v=>r?usd$(v/r):'—'; const pc=(i,e)=>i>0?Math.round((i-e)/i*100)+'%':'—';
+  const I12=F.ai*12,E12=F.ae*12; const k=v=>(v<0?'−':'')+Math.round(Math.abs(v)/1000)+'k'; const row=(n,a,b,c)=>'<tr><td>'+n+'</td><td>'+a+'</td><td>'+b+'</td><td>'+c+'</td></tr>';
+  $('#fcTtl').textContent='Прогноз, ₴';
+  $('#fcTbl').innerHTML='<tr><th></th><th>'+F.y+'<br>факт</th><th>'+F.y+'<br>прогноз</th><th>Наступні<br>12 міс</th></tr>'+
+    row('Доходи',k(F.factI),k(F.inc),k(I12))+row('Витрати',k(F.factE),k(F.exp),k(E12))+
+    row('Накопич.',k(F.factI-F.factE),k(F.inc-F.exp),k(I12-E12))+row('у $',u(F.factI-F.factE),u(F.inc-F.exp),u(I12-E12))+row('Частка',pc(F.factI,F.factE),pc(F.inc,F.exp),pc(I12,E12));
+  const c=capNow(); const cap=c!==null&&r? 'Капітал через рік за такого темпу: '+usd$(c+(I12-E12)/r)+(F.ae>0?'. Без доходів нинішнього капіталу вистачить на '+Math.round(c*r/F.ae)+' міс':'')+'. ':'';
+  $('#fcNote').textContent=cap+'Прогноз року: факт плюс середнє за 3 останні повні місяці. Наступні 12 міс: середнє за '+F.n+' повних міс.';
+}
 function renderReport(){
   if($('#v-report').classList.contains('hidden')) return;
   document.querySelectorAll('#perSeg button').forEach(b=>b.classList.toggle('on',b.dataset.p===per.kind));
@@ -654,6 +714,8 @@ function renderReport(){
     {type:'bar',label:'Накопичено за '+(B[0]&&B[0].lbl.length===4?'рік':'місяць'),data:net,backgroundColor:net.map((v,i)=>(v>=0?green:red)+(B[i].cur?'':'66')),borderRadius:4,maxBarThickness:22,order:2},
     {type:'line',label:'Наростаючим підсумком',data:cs,yAxisID:'y1',borderColor:acc,backgroundColor:acc,tension:.3,pointRadius:few?3:0,pointHoverRadius:5,borderWidth:2,order:1}]},options:so});
   $('#saveTtl').textContent='Накопичення '+(B[0]&&B[0].lbl.length===4?'по роках':'по місяцях');
+
+  renderCapital(B); renderRate(B); renderForecast();
 
   // категорії
   const type=repType==='expense'?'e':'i'; const g={};
