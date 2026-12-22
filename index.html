@@ -72,7 +72,12 @@ nav.tabs .fab{padding:0;font-weight:300;width:56px;height:56px;border-radius:18p
 .chip.on{border-color:var(--accent);background:var(--card2)}
 .row{display:flex;gap:8px;margin-bottom:10px}
 .dates{display:flex;gap:6px;margin-bottom:10px;align-items:stretch}
-.dates button{flex:1;background:var(--card);border-radius:12px;padding:0 4px;font-size:13px;border:2px solid transparent;white-space:nowrap}
+.cal{background:var(--card);border-radius:14px;padding:8px 10px 10px}
+.cal-h{display:flex;align-items:center;justify-content:space-between;font-weight:600;font-size:15px}.cal-h b{text-transform:capitalize}
+.cal-h button{width:44px;height:40px;font-size:22px;color:var(--accent)}
+.cal-g{display:grid;grid-template-columns:repeat(7,1fr);text-align:center}.cal-g small{color:var(--muted);font-size:11px;padding:2px 0 4px}
+.cal-g button{height:38px;border-radius:10px;font-size:16px;font-variant-numeric:tabular-nums}.cal-g .td{color:var(--accent);font-weight:700}.cal-g .on{background:var(--accent);color:#fff;font-weight:700}
+.dates button{min-height:46px;flex:1;background:var(--card);border-radius:12px;padding:0 4px;font-size:13px;border:2px solid transparent;white-space:nowrap}
 .dates button.on{border-color:var(--accent);background:var(--card2)}
 .dates input{flex:1.3;min-width:0;padding:10px 6px;font-size:14px}
 .row>*{flex:1}
@@ -252,7 +257,7 @@ small.usd{display:block;font-size:11px;font-weight:500;color:var(--muted);margin
       <div style="height:12px"></div>
       <button class="btn" id="cfgSave">Зберегти і підключитись</button>
       <p class="muted">Без URL застосунок працює в демо-режимі з тестовими даними.</p>
-      <p class="muted">Версія застосунку: 36</p>
+      <p class="muted">Версія застосунку: 37</p>
     </div>
     <div class="card">
       <h3>Імпорт виписки Приват24</h3>
@@ -292,8 +297,9 @@ small.usd{display:block;font-size:11px;font-weight:500;color:var(--muted);margin
   <div class="quick">
     <div class="dates" id="dateChips">
       <button data-d="2">Позавчора</button><button data-d="1">Вчора</button>
-      <input type="date" id="fDate">
+      <button type="button" id="fDateBtn" aria-expanded="false"></button><input type="hidden" id="fDate">
     </div>
+    <div class="cal hidden" id="cal"></div>
     <input id="fComment" placeholder="Коментар (необовʼязково)" autocomplete="off" enterkeyhint="done">
     <button class="btn" id="fSave">Зберегти</button>
   </div>
@@ -348,7 +354,16 @@ const DOW=['неділя','понеділок','вівторок','середа'
 const monthLabel = m => MONTHS[+m.slice(5)-1]+' '+m.slice(0,4);
 const daysAgo = n => { const d=new Date(Date.now()-n*864e5); d.setMinutes(d.getMinutes()-d.getTimezoneOffset()); return d.toISOString().slice(0,10); };
 const today = () => daysAgo(0);
-function syncDateChips(){ const v=$('#fDate').value; document.querySelectorAll('#dateChips button').forEach(b=>b.classList.toggle('on', daysAgo(+b.dataset.d)===v)); }
+function syncDateChips(){ const v=$('#fDate').value; let hit=false; document.querySelectorAll('#dateChips button[data-d]').forEach(b=>{ const on=daysAgo(+b.dataset.d)===v; hit=hit||on; b.classList.toggle('on',on); });
+  const M=['січ','лют','бер','кві','тра','чер','лип','сер','вер','жов','лис','гру'], y=v.slice(0,4);
+  $('#fDateBtn').textContent=v? (+v.slice(8))+' '+M[+v.slice(5,7)-1]+(y===today().slice(0,4)?'':' '+y):'Дата'; $('#fDateBtn').classList.toggle('on',!hit); }
+// Власний календар: системний на iPhone перехоплює перший дотик, і «Додати» спрацьовувало лише з другого разу
+let calM=null;
+function calHide(){ $('#cal').classList.add('hidden'); $('#fDateBtn').setAttribute('aria-expanded','false'); }
+function calOpen(){ if(document.activeElement) document.activeElement.blur(); calM=($('#fDate').value||today()).slice(0,7); calDraw(); $('#cal').classList.remove('hidden'); $('#fDateBtn').setAttribute('aria-expanded','true'); }
+function calDraw(){ const y=+calM.slice(0,4), m=+calM.slice(5), n=new Date(y,m,0).getDate(), off=(new Date(y,m-1,1).getDay()+6)%7, sel=$('#fDate').value, td=today(); let h='';
+  for(let d=1;d<=n;d++){ const v=calM+'-'+String(d).padStart(2,'0'); h+='<button type="button" data-v="'+v+'" class="'+(v===sel?'on':v===td?'td':'')+'"'+(d===1?' style="grid-column-start:'+(off+1)+'"':'')+'>'+d+'</button>'; }
+  $('#cal').innerHTML='<div class="cal-h"><button type="button" data-n="-1" aria-label="Попередній місяць">‹</button><b>'+monthLabel(calM)+'</b><button type="button" data-n="1" aria-label="Наступний місяць">›</button></div><div class="cal-g">'+['пн','вт','ср','чт','пт','сб','нд'].map(x=>'<small>'+x+'</small>').join('')+h+'</div>'; }
 const dayLabel = d => { const t=today(); const y=new Date(Date.now()-864e5); y.setMinutes(y.getMinutes()-y.getTimezoneOffset());
   if(d===t) return 'Сьогодні'; if(d===y.toISOString().slice(0,10)) return 'Вчора';
   const dt=new Date(d+'T12:00:00'); return dt.getDate()+' '+['січня','лютого','березня','квітня','травня','червня','липня','серпня','вересня','жовтня','листопада','грудня'][dt.getMonth()]+', '+DOW[dt.getDay()]; };
@@ -909,13 +924,13 @@ $('#editDone').onclick=async()=>{ setEdit(false); clearTimeout(orderTimer); awai
         if(a.kind==='inc') openForm(null,{type:'income',cat:a.name,acc:b.name});
         else if(b.kind==='exp') openForm(null,{type:'expense',cat:b.name,acc:a.name});
         else openForm(null,{type:'transfer',acc:a.name,to:b.name}); }
-      else if(Math.hypot(s.lx-s.x,s.ly-s.y)<14) setEdit(true); // утримали й відпустили на місці — режим упорядкування
+      else if(Math.hypot(s.lx-s.x,s.ly-s.y)<14){ if(Date.now()-s.t0>=600) setEdit(true); else openDetail(s.el.dataset.kind,s.el.dataset.name); } // довго на місці — упорядкування, коротко — картка
     } else if(editMode){ if(s.del) deleteCoin(s.el.dataset.kind, s.el.dataset.name); }
     else if(!s.moved){ const a=s.el.dataset; openDetail(a.kind,a.name); } // тап — картка
     over=null; }
   const home=$('#v-home');
   home.addEventListener('touchstart',e=>{ const el=e.target.closest('.coin'); if(!el) return; const t=e.touches[0];
-    st={el,x:t.clientX,y:t.clientY,lx:t.clientX,ly:t.clientY,drag:false,moved:false,del:!!e.target.closest('.del')}; if(!st.del) timer=setTimeout(begin,editMode?150:220); },{passive:true});
+    st={el,x:t.clientX,y:t.clientY,lx:t.clientX,ly:t.clientY,drag:false,moved:false,del:!!e.target.closest('.del')}; st.t0=Date.now(); if(!st.del) timer=setTimeout(begin, editMode?120 : el.dataset.kind==='exp'?450 : 90); },{passive:true});
   home.addEventListener('touchmove',e=>{ if(!st) return; const t=e.touches[0];
     if(st.drag){ e.preventDefault(); move(t.clientX,t.clientY); }
     else if(Math.hypot(t.clientX-st.x,t.clientY-st.y)>8){ st.moved=true; clearTimeout(timer); } },{passive:false});
@@ -923,7 +938,7 @@ $('#editDone').onclick=async()=>{ setEdit(false); clearTimeout(orderTimer); awai
   home.addEventListener('touchcancel',()=>end(true));
   home.addEventListener('contextmenu',e=>{ if(e.target.closest('.coin')) e.preventDefault(); });
   // мишка (Mac)
-  home.addEventListener('mousedown',e=>{ const el=e.target.closest('.coin'); if(!el) return; st={el,x:e.clientX,y:e.clientY,lx:e.clientX,ly:e.clientY,drag:false,moved:false,mouse:true,del:!!e.target.closest('.del')}; if(!st.del) timer=setTimeout(begin,180); });
+  home.addEventListener('mousedown',e=>{ const el=e.target.closest('.coin'); if(!el) return; st={el,x:e.clientX,y:e.clientY,lx:e.clientX,ly:e.clientY,drag:false,moved:false,mouse:true,del:!!e.target.closest('.del')}; st.t0=Date.now(); if(!st.del) timer=setTimeout(begin,180); });
   window.addEventListener('mousemove',e=>{ if(!st||!st.mouse||st.del) return; if(st.drag) move(e.clientX,e.clientY); else if(Math.hypot(e.clientX-st.x,e.clientY-st.y)>6){ clearTimeout(timer); begin(); move(e.clientX,e.clientY); } });
   window.addEventListener('mouseup',()=>{ if(st&&st.mouse) end(false); });
 })();
@@ -1004,7 +1019,7 @@ function openForm(t,pre){
   fillSelect($('#fToAcc'), accList, t&&type==='transfer'? t.to : (pre.to || (accList.find(a=>a.name!==acc)||{}).name));
   setType(type);
   $('#fAmount').value = t? t.amount : ''; toTouched=false; updCur(); if(t&&t.type==='transfer'&&t.amountTo) $('#fAmountTo').value=t.amountTo;
-  $('#fDate').value = t? t.date : today(); syncDateChips();
+  $('#fDate').value = t? t.date : today(); syncDateChips(); calHide();
   $('#fComment').value = t? (t.comment||'') : '';
   $('#fDel').classList.toggle('hidden', !t);
   const compact = !t && pre.acc && (pre.cat || pre.to);
@@ -1086,8 +1101,8 @@ if(window.visualViewport){ const vv=window.visualViewport; const fit=()=>{ const
   vv.addEventListener('resize',fit); vv.addEventListener('scroll',fit); }
 $('#fComment').addEventListener('keydown',e=>{ if(e.key==='Enter') saveForm(); });
 $('#fSave').onclick=saveForm;
-$('#dateChips').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; $('#fDate').value=daysAgo(+b.dataset.d); syncDateChips(); };
-$('#fDate').onchange=syncDateChips;
+$('#dateChips').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; if(b.id==='fDateBtn'){ if($('#cal').classList.contains('hidden')) calOpen(); else calHide(); return; } $('#fDate').value=daysAgo(+b.dataset.d); syncDateChips(); calHide(); };
+$('#cal').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; if(b.dataset.n){ calM=shiftMonth(calM,+b.dataset.n); calDraw(); return; } $('#fDate').value=b.dataset.v; syncDateChips(); calHide(); };
 $('#fDel').onclick=deleteCurrent;
 $('#fAmount').addEventListener('keydown',e=>{ if(e.key==='Enter') saveForm(); });
 $('#repSeg').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; repType=b.dataset.r; selCat=null; document.querySelectorAll('#repSeg button').forEach(x=>x.classList.toggle('on',x===b)); renderReport(); };
