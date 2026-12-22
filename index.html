@@ -257,7 +257,13 @@ small.usd{display:block;font-size:11px;font-weight:500;color:var(--muted);margin
       <div style="height:12px"></div>
       <button class="btn" id="cfgSave">Зберегти і підключитись</button>
       <p class="muted">Без URL застосунок працює в демо-режимі з тестовими даними.</p>
-      <p class="muted">Версія застосунку: 37</p>
+      <p class="muted">Версія застосунку: 38</p>
+    </div>
+    <div class="card">
+      <h3>Автозапис з Приват24</h3>
+      <p class="muted">«Команди» на iPhone передають сюди текст сповіщень Приват24. Операції чекають у стрічці на підтвердження. Ця адреса дозволяє лише додавати, прочитати дані з нею не можна.</p>
+      <button class="btn" id="ntfCopy">Скопіювати адресу для «Команд»</button>
+      <p class="muted" id="ntfInfo"></p>
     </div>
     <div class="card">
       <h3>Імпорт виписки Приват24</h3>
@@ -1138,6 +1144,13 @@ document.querySelectorAll('nav.tabs button[data-v]').forEach(b=>b.onclick=()=>{
 $('#cfgUrl').value=cfg.url; $('#cfgToken').value=cfg.token;
 $('#cfgSave').onclick=async()=>{ cfg.url=$('#cfgUrl').value.trim(); cfg.token=$('#cfgToken').value.trim(); LS.set('cfg',cfg);
   dict=null; try{ await loadDict(); toast(DEMO()?'Демо-режим':'Підключено'); }catch(e){ toast('Помилка: '+e.message); } setBanner(''); loadMonth(); };
+let ntf=null;
+async function ntfLoad(){ if(DEMO()){ $('#ntfInfo').textContent='Доступно після підключення до таблиці.'; return; }
+  try{ ntf=await api('notifyInfo'); const l=ntf.last; $('#ntfInfo').textContent=l? 'Останнє сповіщення: '+new Date(l.at).toLocaleString('uk-UA',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+' · '+l.status : 'Сповіщень ще не було.'; }
+  catch(e){ $('#ntfInfo').textContent='Не вдалося перевірити: '+e.message; } }
+document.querySelector('nav [data-v=settings]').addEventListener('click',ntfLoad);
+$('#ntfCopy').onclick=()=>{ if(!ntf){ toast(DEMO()?'Спершу підключіть таблицю':'Зачекайте секунду і натисніть ще раз'); ntfLoad(); return; }
+  const u=cfg.url+'?action=notify&key='+ntf.key; navigator.clipboard.writeText(u).then(()=>toast('Адресу скопійовано'),()=>toast('Не вдалося скопіювати')); };
 $('#p24btn').onclick=()=>$('#p24file').click();
 $('#p24file').onchange=e=>{ const f=e.target.files[0]; e.target.value=''; if(f) importP24(f); };
 $('#flushBtn').onclick=async()=>{ toast(await flush()?'Синхронізовано':'Немає звʼязку'); loadMonth(); };
