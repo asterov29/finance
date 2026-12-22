@@ -122,6 +122,7 @@ label.f{display:block;font-size:12px;color:var(--muted);margin:0 0 4px 2px}
 .coins.inc .coin:nth-child(5n+1),.coins.acc .coin:nth-child(5n+1){scroll-snap-align:start;scroll-snap-stop:always}
 .coins.inc::after,.coins.acc::after{content:'';flex:0 0 8px}
 .coin.pad{visibility:hidden;pointer-events:none}
+.coins.exp{grid-template-columns:repeat(4,1fr)}.coins.exp .coin .nm{max-width:86px}
 .coins .lbl{grid-column:1/-1}
 .coin{display:flex;flex-direction:column;align-items:center;gap:5px;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:pan-x pan-y;cursor:grab}
 .coin .nm{font-size:11px;color:var(--muted);max-width:70px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -251,7 +252,7 @@ small.usd{display:block;font-size:11px;font-weight:500;color:var(--muted);margin
       <div style="height:12px"></div>
       <button class="btn" id="cfgSave">Зберегти і підключитись</button>
       <p class="muted">Без URL застосунок працює в демо-режимі з тестовими даними.</p>
-      <p class="muted">Версія застосунку: 35</p>
+      <p class="muted">Версія застосунку: 36</p>
     </div>
     <div class="card">
       <h3>Імпорт виписки Приват24</h3>
