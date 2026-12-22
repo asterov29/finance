@@ -39,6 +39,7 @@ header.top{display:flex;align-items:center;justify-content:space-between;margin:
 .list{background:var(--card);border-radius:16px;overflow:hidden}
 .tx{display:flex;align-items:center;gap:12px;padding:11px 14px;border-bottom:1px solid var(--line);width:100%;text-align:left}
 .tx:last-child{border-bottom:0}
+.list .tx{position:relative}.tx .txd{position:absolute;top:0;bottom:0;left:100%;width:100px;display:grid;place-items:center;background:var(--red);color:#fff;font-weight:600;font-size:15px}
 .tx .ic{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;font-size:17px;flex:none}
 .crow .n svg,#catTtl svg{vertical-align:-3px;color:var(--muted)}
 .tx .mid{flex:1;min-width:0}
@@ -260,7 +261,7 @@ small.usd{display:block;font-size:11px;font-weight:500;color:var(--muted);margin
       <button class="btn sec" id="cfgCopy">Скопіювати підключення</button>
       <p class="muted">Для переносу на іншу іконку чи телефон: вставте скопійований рядок у поле URL, токен заповниться сам. Нікому його не надсилайте, він дає повний доступ.</p>
       <p class="muted">Без URL застосунок працює в демо-режимі з тестовими даними.</p>
-      <p class="muted">Версія застосунку: 41</p>
+      <p class="muted">Версія застосунку: 42</p>
     </div>
     <div class="card">
       <h3>Автозапис з Приват24</h3>
@@ -345,6 +346,8 @@ const LS = {
   set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
 };
 const cfg = LS.get('cfg',{url:'',token:''});
+// Кеші належать одному підключенню: після демо чи зміни адреси старі звіти й місяці не можна показувати
+if(LS.get('cacheUrl',null)!==cfg.url){ try{ Object.keys(localStorage).filter(k=>k==='stats'||k==='statsAt'||k==='dict'||k==='queue'&&!cfg.url||k.startsWith('m:')||k.startsWith('ops:')).forEach(k=>localStorage.removeItem(k)); }catch(e){} LS.set('cacheUrl',cfg.url); }
 const DEMO = () => !cfg.url;
 let dict = LS.get('dict', null);
 let month = new Date().toISOString().slice(0,7);
@@ -1101,7 +1104,7 @@ async function deleteCurrent(){
 $('#prevM').onclick=()=>{month=shiftMonth(month,-1); loadMonth();};
 $('#nextM').onclick=()=>{month=shiftMonth(month,1); loadMonth();};
 $('#balBtn').onclick=()=>{ $('#balPop').classList.toggle('hidden'); $('#balBtn').classList.toggle('on'); };
-$('#syncBtn').onclick=async()=>{ setSync(true); await loadDict().catch(e=>toast(e.message)); await loadMonth(); await opsSync(true).catch(()=>{}); setSync(false); };
+$('#syncBtn').onclick=async()=>{ setSync(true); statsAt=0; await loadDict().catch(e=>toast(e.message)); await loadMonth(); await opsSync(true).catch(()=>{}); setSync(false); };
 $('#q').oninput=render;
 $('#addBtn').onclick=()=>openForm(null);
 $('#sheetBg').onclick=closeForm;
@@ -1154,11 +1157,32 @@ $('#perNext').onclick=()=>{ per.anchor=shiftMonth(per.anchor, per.kind==='year'?
 $('#perFrom').onchange=$('#perTo').onchange=()=>{ per.from=$('#perFrom').value||per.from; per.to=$('#perTo').value||per.to; if(per.from>per.to){ const x=per.from; per.from=per.to; per.to=x; } renderReport(); };
 $('#catList').onclick=e=>{ const b=e.target.closest('.crow'); if(b) selectCat(b.dataset.c); };
 
+// Свайп по операції справа наліво → кнопка «Видалити»
+let rowSwiped=false; document.addEventListener('touchstart',()=>{ rowSwiped=false; },{passive:true,capture:true});
+async function deleteOp(id){ enqueue({action:'delete',id}); statsAt=0; render(); if(dCur) renderDList(DEMO()?(dOps||[]).filter(t=>t.id!==id):localOps(dCur.name,dCur.kind),!DEMO()&&!OPS.byM); toast('Видалено'); if(await flush()) loadMonth(); }
+function rowSwipe(box){
+  const W=100; let g=null, open=null, block=false;
+  const put=(el,x,anim)=>{ el.style.transition=anim?'transform .2s ease-out':'none'; el.style.transform=x?'translateX('+x+'px)':''; };
+  const shut=()=>{ if(open){ put(open,0,true); open=null; } };
+  box.addEventListener('touchstart',e=>{ block=false; const el=e.target.closest('.tx'); if(open&&open!==el){ shut(); block=true; } if(!el||block||e.touches.length>1){ g=null; return; }
+    g={el,x:e.touches[0].clientX,y:e.touches[0].clientY,from:open===el?-W:0,dx:0,lock:false}; },{passive:true});
+  box.addEventListener('touchmove',e=>{ if(!g) return; const t=e.touches[0], dx=t.clientX-g.x, dy=t.clientY-g.y;
+    if(!g.lock){ if(Math.abs(dy)>10&&Math.abs(dy)>=Math.abs(dx)){ g=null; return; } if(Math.abs(dx)<10) return; if(dx>0&&!g.from){ g=null; return; } // вправо по закритому рядку — як і раніше, місяць назад
+      g.lock=true; rowSwiped=true; if(!g.el.querySelector('.txd')){ const d=document.createElement('span'); d.className='txd'; d.textContent='Видалити'; g.el.appendChild(d); } }
+    e.preventDefault(); e.stopPropagation(); g.dx=dx; put(g.el,Math.max(-W-24,Math.min(0,g.from+dx)),false); },{passive:false});
+  const end=()=>{ if(!g) return; const s=g; g=null; if(!s.lock) return; block=true; const on=s.from+s.dx<-W/2; put(s.el,on?-W:0,true); open=on?s.el:null; };
+  box.addEventListener('touchend',end); box.addEventListener('touchcancel',end);
+  // клік після свайпу не відкриває операцію; тап по відкритому рядку лише закриває його
+  box.addEventListener('click',e=>{ const del=e.target.closest('.txd'); if(del&&open){ e.stopPropagation(); e.preventDefault(); const id=open.dataset.id; open=null; deleteOp(id); return; }
+    if(block||open){ e.stopPropagation(); e.preventDefault(); block=false; shut(); } },true);
+}
+rowSwipe($('#feed')); rowSwipe($('#dList'));
+
 // Свайп вліво/вправо у звіті — попередній/наступний період (і місяць у стрічці/на головній)
 function addSwipe(el, onPrev, onNext, skipSel){
   let x0=null,y0=null;
   el.addEventListener('touchstart',e=>{ if(skipSel && e.target.closest(skipSel)){ x0=null; return; } x0=e.touches[0].clientX; y0=e.touches[0].clientY; },{passive:true});
-  el.addEventListener('touchend',e=>{ if(x0===null) return; const t=e.changedTouches[0]; const dx=t.clientX-x0, dy=t.clientY-y0; x0=null;
+  el.addEventListener('touchend',e=>{ if(x0===null) return; if(rowSwiped){ x0=null; return; } const t=e.changedTouches[0]; const dx=t.clientX-x0, dy=t.clientY-y0; x0=null;
     if(Math.abs(dx)>70 && Math.abs(dx)>Math.abs(dy)*1.5){ (dx>0?onPrev:onNext)(); } },{passive:true});
 }
 addSwipe($('#v-report'), ()=>{ if(per.kind==='all'||per.kind==='custom') return; $('#perPrev').click(); flash('#perLbl'); },
@@ -1180,7 +1204,8 @@ $('#cfgCopy').onclick=()=>{ if(DEMO()||!cfg.token){ toast('Ще не підкл�
 const cfgSplit=()=>{ const v=$('#cfgUrl').value.trim(), i=v.indexOf('#'); if(i>0){ $('#cfgUrl').value=v.slice(0,i); $('#cfgToken').value=v.slice(i+1); } };
 $('#cfgUrl').addEventListener('input',cfgSplit);
 $('#cfgSave').onclick=async()=>{ cfg.url=$('#cfgUrl').value.trim(); cfg.token=$('#cfgToken').value.trim(); LS.set('cfg',cfg);
-  dict=null; try{ await loadDict(); toast(DEMO()?'Демо-режим':'Підключено'); }catch(e){ toast('Помилка: '+e.message); } setBanner(''); loadMonth(); };
+  if(LS.get('cacheUrl',null)===cfg.url){ try{ dict=await api('init'); LS.set('dict',dict); toast(DEMO()?'Демо-режим':'Підключено'); loadMonth(); }catch(e){ toast('Помилка: '+e.message); } return; }
+  try{ await api('init'); toast(DEMO()?'Демо-режим':'Підключено'); setTimeout(()=>location.reload(),700); }catch(e){ toast('Помилка: '+e.message); } };
 let ntf=null;
 async function ntfLoad(){ if(DEMO()){ $('#ntfInfo').textContent='Доступно після підключення до таблиці.'; return; }
   try{ ntf=await api('notifyInfo'); const l=ntf.last; $('#ntfInfo').textContent=l? 'Останнє сповіщення: '+new Date(l.at).toLocaleString('uk-UA',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+' · '+l.status : 'Сповіщень ще не було.'; }
