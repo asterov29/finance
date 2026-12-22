@@ -260,7 +260,7 @@ small.usd{display:block;font-size:11px;font-weight:500;color:var(--muted);margin
       <button class="btn sec" id="cfgCopy">Скопіювати підключення</button>
       <p class="muted">Для переносу на іншу іконку чи телефон: вставте скопійований рядок у поле URL, токен заповниться сам. Нікому його не надсилайте, він дає повний доступ.</p>
       <p class="muted">Без URL застосунок працює в демо-режимі з тестовими даними.</p>
-      <p class="muted">Версія застосунку: 39</p>
+      <p class="muted">Версія застосунку: 41</p>
     </div>
     <div class="card">
       <h3>Автозапис з Приват24</h3>
@@ -437,7 +437,7 @@ const colorOf = n => { let h=0; for(const c of String(n)) h=(h*31+c.charCodeAt(0
 // ---------- API ----------
 async function api(action, payload={}) {
   if (DEMO()) return demoApi(action,payload);
-  if (action==='list'||action==='init') {
+  if (action==='list'||action==='init'||action==='all') {
     const u = new URL(cfg.url); u.searchParams.set('action',action); u.searchParams.set('token',cfg.token);
     if (payload.month) u.searchParams.set('month',payload.month);
     const r = await fetch(u, {redirect:'follow'}); const j = await r.json();
@@ -498,7 +498,7 @@ function demoApi(action,p){
   if (action==='setLimit') { const a=(p.kind==='inc'?db.dict.income:db.dict.expense).find(x=>x.name===p.name); if(a) a.limit=p.limit; LS.set('demoDb5',db); return {}; }
   if (action==='stats') { const g={}; db.tx.forEach(t=>{ if(t.type!=='expense'&&t.type!=='income') return; const k=t.date.slice(0,7)+'|'+(t.type==='expense'?'e':'i')+'|'+(t.type==='expense'?t.to:t.from); g[k]=g[k]||[0,0]; g[k][0]+=t.amountMain||t.amount; g[k][1]++; });
     return Object.keys(g).map(k=>{ const p=k.split('|'); return [p[0],p[1],p[2],g[k][0],g[k][1]]; }); }
-  if (action==='list') return db.tx.filter(t=>t.date.slice(0,7)===p.month).sort((a,b)=>a.date<b.date?1:-1);
+  if (action==='list') return db.tx.filter(t=>t.date.slice(0,7)===p.month).sort(newestFirst);
   if (action==='batch') { p.items.forEach(it=>{
       if(it.action==='add'){ if(!db.tx.find(t=>t.id===it.tx.id)) db.tx.push(Object.assign({source:'PWA'},it.tx,{amountMain:it.tx.amount})); }
       if(it.action==='update'){ const t=db.tx.find(t=>t.id===it.id); if(t) Object.assign(t,it.fields,it.fields.amount!==undefined?{amountMain:it.fields.amount}:{}); }
@@ -526,7 +526,7 @@ function saveQueue(){ LS.set('queue',queue); renderQueueInfo(); }
 async function flush(){
   if(!queue.length) return true;
   try{
-    const items = queue.slice();
+    const items = queue.slice(), months = touchedMonths(items);
     const res = await api('batch',{items});
     const failed = [];
     (res||[]).forEach((r,i)=>{ if(!r.ok) failed.push(items[i]); });
@@ -536,10 +536,35 @@ async function flush(){
     if (lost) toast('Не збереглось: '+lost+'. Внесіть ще раз'), console.warn(failed);
     saveQueue();
     loadDict().then(render).catch(()=>{}); // оновити залишки рахунків
+    months.forEach(m=>api('list',{month:m}).then(l=>{ LS.set('m:'+m,l); opsSetMonth(m,l); }).catch(()=>{}));
     return true;
   }catch(e){ console.warn('flush',e); return false; }
 }
 function enqueue(item){ queue.push(item); saveQueue(); }
+
+// ---------- локальна копія історії (IndexedDB): картки відкриваються без сервера ----------
+const OPS={byM:null, at:0, busy:null}; const OPS_TTL=12*3600e3;
+function idb(){ return new Promise((ok,no)=>{ const r=indexedDB.open('finance',1); r.onupgradeneeded=()=>r.result.createObjectStore('kv'); r.onsuccess=()=>ok(r.result); r.onerror=()=>no(r.error); }); }
+async function idbGet(k){ const d=await idb(); return new Promise((ok,no)=>{ const q=d.transaction('kv').objectStore('kv').get(k); q.onsuccess=()=>ok(q.result); q.onerror=()=>no(q.error); }); }
+async function idbSet(k,v){ const d=await idb(); return new Promise((ok,no)=>{ const t=d.transaction('kv','readwrite'); t.objectStore('kv').put(v,k); t.oncomplete=ok; t.onerror=()=>no(t.error); }); }
+let opsTimer=null; const opsSave=()=>{ clearTimeout(opsTimer); opsTimer=setTimeout(()=>{ if(OPS.byM) idbSet('ops',{url:cfg.url,at:OPS.at,byM:OPS.byM}).catch(()=>{}); },500); };
+async function opsLoad(){ if(DEMO()||OPS.byM) return; try{ const s=await idbGet('ops'); if(s&&s.url===cfg.url&&!OPS.byM){ OPS.byM=s.byM; OPS.at=s.at; } }catch(e){} }
+const opsFresh={}; // місяць → коли його перечитано, щоб повний пакет не затер свіжіше
+function opsSetMonth(m,list){ opsFresh[m]=Date.now(); if(OPS.byM){ OPS.byM[m]=list; opsSave(); } }
+function opsSync(force){ if(DEMO()) return Promise.resolve(); if(OPS.busy) return OPS.busy; if(!force&&OPS.byM&&Date.now()-OPS.at<OPS_TTL) return Promise.resolve();
+  const t0=Date.now();
+  OPS.busy=api('all').then(r=>{ const N=r.names, by={}; r.rows.forEach(x=>{ (by[x[1].slice(0,7)]=by[x[1].slice(0,7)]||[]).push({id:x[0],date:x[1],type:N[x[2]],from:N[x[3]],to:N[x[4]],amount:x[5],currency:N[x[6]],amountTo:x[7],currencyTo:N[x[8]],amountMain:x[9],comment:x[10],source:N[x[11]],auto:N[x[12]],at:x[13]}); });
+    Object.keys(opsFresh).forEach(m=>{ if(opsFresh[m]>=t0) by[m]=(m===month?txs:OPS.byM&&OPS.byM[m])||by[m]||[]; });
+    OPS.byM=by; OPS.at=Date.now(); opsSave(); if(dCur) renderDList(localOps(dCur.name,dCur.kind)); }).finally(()=>{ OPS.busy=null; });
+  return OPS.busy; }
+function localOps(name,kind,lim){ lim=lim||400; const hit=t=>kind==='exp'?t.type==='expense'&&t.to===name:kind==='inc'?t.type==='income'&&t.from===name:(t.type!=='income'&&t.from===name)||(t.type!=='expense'&&t.to===name);
+  const by=OPS.byM||{}, out=[]; const ms=[...new Set(Object.keys(by).concat(month))].sort().reverse(); const gone=new Set(queue.filter(q=>q.action==='delete').map(q=>q.id));
+  for(const m of ms){ (m===month?view():by[m]).filter(t=>hit(t)&&!gone.has(t.id)).sort(newestFirst).forEach(t=>out.push(t)); if(out.length>=lim) break; }
+  return out.slice(0,lim); }
+function opsMonthOf(id){ for(const m in (OPS.byM||{})) if(OPS.byM[m].some(t=>t.id===id)) return m; return null; }
+// Місяці, які зачепили відправлені зміни (крім поточного — його перечитує loadMonth)
+function touchedMonths(items){ const s=new Set(), add=d=>{ if(d) s.add(d.slice(0,7)); }; items.forEach(it=>{ if(it.action==='add') add(it.tx.date); if(it.action==='update'||it.action==='delete'){ const m=opsMonthOf(it.id); if(m) s.add(m); if(it.fields) add(it.fields.date); }
+    if(it.action==='confirm') it.items.forEach(x=>{ if(x.fields) add(x.fields.date); const t=((dict&&dict.inbox)||[]).find(q=>q.id===x.id); if(t) add(t.date); }); }); s.delete(month); return [...s]; }
 
 // ---------- завантаження ----------
 async function loadDict(){
@@ -547,15 +572,17 @@ async function loadDict(){
   buildIcons();
 }
 async function loadMonth(){
-  const key='m:'+month;
-  txs = LS.get(key, []); render();
-  try{ await flush(); const fresh = await api('list',{month}); txs=fresh; LS.set(key,fresh); setBanner(''); }
+  const m=month, key='m:'+m;
+  txs = LS.get(key, null) || (OPS.byM&&OPS.byM[m]) || []; render();
+  try{ await flush(); const fresh = await api('list',{month:m}); LS.set(key,fresh); if(m===month) txs=fresh; opsSetMonth(m,fresh); setBanner(''); }
   catch(e){ setBanner('Офлайн або помилка: '+e.message+'. Показано збережені дані.'); }
   render();
 }
 function setBanner(m){ $('#banner').innerHTML = DEMO()? '<div class="banner">Демо-режим. Вкажіть URL Apps Script у налаштуваннях.</div>' : (m?'<div class="banner">'+m.replace(/</g,'&lt;')+'</div>':''); }
 
 // Застосувати локальну чергу поверх даних місяця (оптимістично)
+// Свіжіші зверху: за датою, у межах дня за часом операції (банк) або внесення (вручну)
+const newestFirst = (a,b) => a.date<b.date?1:a.date>b.date?-1:((a.at||'')<(b.at||'')?1:(a.at||'')>(b.at||'')?-1:0);
 const curRate = c => c==='UAH'||!c?1:((dict&&dict.rates&&dict.rates[c])||0);
 function view(){
   let list = txs.slice();
@@ -564,7 +591,7 @@ function view(){
     if(it.action==='update'){ list=list.map(t=>t.id===it.id?Object.assign({},t,it.fields,{pending:true,amountMain:t.amount?main(t)*it.fields.amount/t.amount:main(t)}):t); }
     if(it.action==='delete'){ list=list.filter(t=>t.id!==it.id); }
   }
-  return list.sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:0);
+  return list.sort(newestFirst);
 }
 const main = t => t.amountMain || (t.currency==='UAH'? t.amount : 0) || t.amount;
 
@@ -586,7 +613,7 @@ function txRow(t){
 }
 // ---------- на підтвердження (банк) ----------
 function inboxView(){ const gone=new Set(); queue.forEach(it=>{ if(it.action==='confirm') it.items.forEach(x=>gone.add(x.id)); if(it.action==='reject') it.ids.forEach(x=>gone.add(x)); });
-  return ((dict&&dict.inbox)||[]).filter(t=>!gone.has(t.id)).sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:0); }
+  return ((dict&&dict.inbox)||[]).filter(t=>!gone.has(t.id)).sort(newestFirst); }
 let ibxAll=false;
 function renderInbox(){
   const L=inboxView(); const bd=$('#ibxBdg'); bd.textContent=L.length>99?'99+':L.length; bd.classList.toggle('hidden',!L.length);
@@ -976,22 +1003,26 @@ function openDetail(kind,name){
     $('#dAdd').textContent=kind==='exp'?'Додати витрату':'Додати дохід';
   }
   $('#dEditBox').classList.add('hidden'); $('#dEditBtn').classList.remove('on');
-  const cached = LS.get('ops:'+kind+':'+name, null);
-  renderDList(cached);
+  const local = !DEMO();
+  renderDList(local? localOps(name,kind) : null, local&&!OPS.byM);
   $('#dsheetBg').style.display='block'; requestAnimationFrame(()=>$('#dsheet').classList.add('open'));
-  api('ops',{name,kind}).then(r=>{ LS.set('ops:'+kind+':'+name, r); if(dCur&&dCur.name===name) renderDList(r); }).catch(e=>{ if(!cached) $('#dList').innerHTML='<div class="empty">'+esc(e.message)+'</div>'; });
+  if(DEMO()) api('ops',{name,kind}).then(r=>{ if(dCur&&dCur.name===name) renderDList(r); });
+  else if(!OPS.byM) opsSync(true).catch(e=>{ if(dCur&&dCur.name===name) $('#dList').insertAdjacentHTML('beforeend','<div class="empty">'+esc(e.message)+'</div>'); });
 }
-function renderDList(ops){
+let dOps=null;
+function renderDList(ops,partial){
+  dOps=ops; const more=partial?'<div class="empty">Завантажую всю історію, лише перший раз…</div>':'';
+  if(partial&&!ops.length){ $('#dList').innerHTML=more; return; }
   if(!ops){ $('#dList').innerHTML='<div class="empty">Завантаження…</div>'; return; }
   if(!ops.length){ $('#dList').innerHTML='<div class="empty">Операцій немає</div>'; return; }
   const byM={}; ops.forEach(t=>(byM[t.date.slice(0,7)]=byM[t.date.slice(0,7)]||[]).push(t));
   $('#dList').innerHTML=Object.keys(byM).sort().reverse().map(m=>{ const arr=byM[m]; const tot=arr.reduce((a,t)=>a+(t.type==='transfer'?0:main(t)),0);
     return '<div class="day"><span style="text-transform:capitalize">'+monthLabel(m)+'</span><span>'+(dCur.kind==='acc'?arr.length+' оп.':fmt(tot))+'</span></div><div class="list">'+arr.map(t=>txRow(t)).join('')+'</div>'; }).join('')
-    + (ops.length>=400?'<div class="empty">Показано останні 400 операцій</div>':'');
+    + (ops.length>=400?'<div class="empty">Показано останні 400 операцій</div>':'') + more;
 }
 function closeDetail(){ $('#dsheet').classList.remove('open'); setTimeout(()=>$('#dsheetBg').style.display='none',220); dCur=null; }
 $('#dsheetBg').onclick=closeDetail; $('#dsheetX').onclick=closeDetail;
-$('#dList').onclick=e=>{ const b=e.target.closest('.tx'); if(!b||!dCur) return; const ops=LS.get('ops:'+dCur.kind+':'+dCur.name,[])||[]; const t=ops.find(x=>x.id===b.dataset.id); if(t){ closeDetail(); openForm(t); } };
+$('#dList').onclick=e=>{ const b=e.target.closest('.tx'); if(!b||!dCur) return; const t=(dOps||[]).find(x=>x.id===b.dataset.id); if(t){ closeDetail(); openForm(t); } };
 $('#dAdd').onclick=()=>{ if(!dCur) return; const {kind,name}=dCur; closeDetail();
   if(kind==='exp') openForm(null,{type:'expense',cat:name}); else if(kind==='inc') openForm(null,{type:'income',cat:name}); else openForm(null,{type:'expense',acc:name}); };
 $('#dEditSave').onclick=async()=>{ if(!dCur) return; const v=parseFloat(String($('#dEdit').value).replace(',','.').replace(/[^\d.-]/g,''));
@@ -1055,7 +1086,7 @@ async function saveForm(){
   if(!$('#toAmtWrap').classList.contains('hidden')){ const v=parseFloat(String($('#fAmountTo').value).replace(',','.').replace(/[^\d.]/g,'')); if(!v){ toast('Вкажіть, скільки надійшло'); return; } data.amountTo=v; }
   if(inboxMode){ enqueue({action:'confirm', items:[{id:editId, fields:data}]}); }
   else if(editId){ enqueue({action:'update', id:editId, fields:data}); }
-  else { const cur=acc.currency||'UAH'; enqueue({action:'add', tx:Object.assign({id:uid(), currency:cur, currencyTo:fType==='transfer'?curOf(to):cur}, data)}); }
+  else { const cur=acc.currency||'UAH'; enqueue({action:'add', tx:Object.assign({id:uid(), at:new Date().toISOString().slice(0,19), currency:cur, currencyTo:fType==='transfer'?curOf(to):cur}, data)}); }
   closeForm(); render(); toast(inboxMode?'Внесено':editId?'Збережено':'Додано'); statsAt=0;
   const d=data.date.slice(0,7); if(d!==month){ month=d; }
   if(await flush()) loadMonth();
@@ -1070,7 +1101,7 @@ async function deleteCurrent(){
 $('#prevM').onclick=()=>{month=shiftMonth(month,-1); loadMonth();};
 $('#nextM').onclick=()=>{month=shiftMonth(month,1); loadMonth();};
 $('#balBtn').onclick=()=>{ $('#balPop').classList.toggle('hidden'); $('#balBtn').classList.toggle('on'); };
-$('#syncBtn').onclick=async()=>{ await loadDict().catch(e=>toast(e.message)); loadMonth(); };
+$('#syncBtn').onclick=async()=>{ setSync(true); await loadDict().catch(e=>toast(e.message)); await loadMonth(); await opsSync(true).catch(()=>{}); setSync(false); };
 $('#q').oninput=render;
 $('#addBtn').onclick=()=>openForm(null);
 $('#sheetBg').onclick=closeForm;
@@ -1164,14 +1195,16 @@ window.addEventListener('online', ()=>flush().then(loadMonth));
 // Ярлик: ?add=1 відкриває форму одразу (для Команд / кнопки дії)
 // Старт: спершу миттєво показуємо збережене на телефоні, потім тихо оновлюємо з сервера
 (async()=>{
-  setBanner(''); renderQueueInfo();
+  setBanner(''); renderQueueInfo(); opsLoad();
+  try{ Object.keys(localStorage).filter(k=>k.startsWith('ops:')).forEach(k=>localStorage.removeItem(k)); }catch(e){} // старі кеші карток
   if(dict){ buildIcons(); txs = LS.get('m:'+month, []); render(); }
   if(new URLSearchParams(location.search).get('add') && dict) openForm(null);
   setSync(true);
   const pDict = loadDict().catch(e=>{ if(!dict) setBanner('Не вдалося завантажити довідник: '+e.message); });
   const pMonth = loadMonth();
   await Promise.all([pDict,pMonth]); render(); setSync(false);
-  loadStats().catch(()=>{}); // звіти — у фоні
+  await loadStats().catch(()=>{}); // звіти — у фоні
+  opsSync().catch(()=>{}); // повна копія історії — раз на 12 годин
 })();
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden && !DEMO()){ setSync(true); Promise.all([loadDict(),loadMonth()]).then(()=>{ render(); setSync(false); }).catch(()=>setSync(false)); } });
 function setSync(on){ $('#syncBtn').classList.toggle('spin',on); }
