@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="Finance">
 <meta name="theme-color" content="#0f1115">
 <link rel="manifest" href="manifest.json">
-<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="apple-touch-icon" href="icon-180.png?v=2">
 <script src="chart.umd.min.js"></script>
 <title>Finance</title>
 <style>
@@ -256,8 +256,11 @@ small.usd{display:block;font-size:11px;font-weight:500;color:var(--muted);margin
       <input id="cfgToken" type="password" autocomplete="off">
       <div style="height:12px"></div>
       <button class="btn" id="cfgSave">Зберегти і підключитись</button>
+      <div style="height:8px"></div>
+      <button class="btn sec" id="cfgCopy">Скопіювати підключення</button>
+      <p class="muted">Для переносу на іншу іконку чи телефон: вставте скопійований рядок у поле URL, токен заповниться сам. Нікому його не надсилайте, він дає повний доступ.</p>
       <p class="muted">Без URL застосунок працює в демо-режимі з тестовими даними.</p>
-      <p class="muted">Версія застосунку: 38</p>
+      <p class="muted">Версія застосунку: 39</p>
     </div>
     <div class="card">
       <h3>Автозапис з Приват24</h3>
@@ -1142,6 +1145,9 @@ document.querySelectorAll('nav.tabs button[data-v]').forEach(b=>b.onclick=()=>{
   if(b.dataset.v==='report') openReport();
 });
 $('#cfgUrl').value=cfg.url; $('#cfgToken').value=cfg.token;
+$('#cfgCopy').onclick=()=>{ if(DEMO()||!cfg.token){ toast('Ще не підключено'); return; } navigator.clipboard.writeText(cfg.url+'#'+cfg.token).then(()=>toast('Підключення скопійовано'),()=>toast('Не вдалося скопіювати')); };
+const cfgSplit=()=>{ const v=$('#cfgUrl').value.trim(), i=v.indexOf('#'); if(i>0){ $('#cfgUrl').value=v.slice(0,i); $('#cfgToken').value=v.slice(i+1); } };
+$('#cfgUrl').addEventListener('input',cfgSplit);
 $('#cfgSave').onclick=async()=>{ cfg.url=$('#cfgUrl').value.trim(); cfg.token=$('#cfgToken').value.trim(); LS.set('cfg',cfg);
   dict=null; try{ await loadDict(); toast(DEMO()?'Демо-режим':'Підключено'); }catch(e){ toast('Помилка: '+e.message); } setBanner(''); loadMonth(); };
 let ntf=null;
