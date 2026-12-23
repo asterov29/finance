@@ -149,6 +149,11 @@ label.f{display:block;font-size:12px;color:var(--muted);margin:0 0 4px 2px}
 .ibx-h button{border:0;background:none;color:var(--accent);font:inherit;font-weight:600;padding:6px 0;min-height:36px}
 .ibx-r{display:flex;align-items:center;border-top:1px solid var(--line)}.ibx-r .tx{flex:1;min-width:0;border:0}.ibx-r .tx .mid small{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .ibx-r .ab{border:0;background:none;width:44px;height:52px;display:grid;place-items:center;flex:0 0 auto}.ibx-r .yes{color:var(--green)}.ibx-r .no{color:var(--muted)}
+#alertBar{display:block;width:100%;text-align:left;background:var(--card);border:1.5px solid var(--amber);color:var(--amber);border-radius:12px;padding:10px 14px;margin-bottom:12px;font-size:14px}#alertBar.hidden{display:none}
+.toast{white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}.toast:not(:has(button)){white-space:normal;width:max-content}
+.toast button{color:var(--accent);font-weight:600;margin-left:14px;padding:4px}
+.dbank{color:var(--muted);font-size:13px;margin:-4px 0 12px;line-height:1.45}.dbank b{color:var(--amber);font-weight:600}
+.trow{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}.trow div{flex:1;min-width:0}.trow b{display:block;font-weight:600;font-size:15px}.trow small{color:var(--muted);font-size:13px}.trow button{min-height:40px;padding:0 14px;border-radius:12px;background:var(--card2);font-weight:600;font-size:14px}
 .dup{background:var(--card);border-radius:16px;padding:12px 14px;margin-bottom:14px;border:1.5px solid var(--amber)}.dup h4{margin:0 0 2px;font-size:14px;color:var(--amber)}
 .dup-r{padding:10px 0 2px;border-top:1px solid var(--line);margin-top:8px}.dup-r b{font-weight:600}.dup-r small{display:block;color:var(--muted);font-size:13px;margin-top:2px}
 .dup-r div{display:flex;gap:8px;margin-top:8px}.dup-r button{flex:1;min-height:42px;border-radius:12px;background:var(--card2);font-weight:600;font-size:14px}.dup-r .del1{color:var(--red)}
@@ -197,6 +202,7 @@ small.usd{display:block;font-size:11px;font-weight:500;color:var(--muted);margin
   </header>
   <div id="balPop" class="hidden"><small>Баланс усіх рахунків</small><b id="hBal">0</b><small id="hBalNote"></small></div>
   <div id="banner"></div>
+  <button id="alertBar" class="hidden"></button>
 
   <section id="v-home">
     <div class="hsum">
@@ -266,7 +272,16 @@ small.usd{display:block;font-size:11px;font-weight:500;color:var(--muted);margin
       <button class="btn sec" id="cfgCopy">Скопіювати підключення</button>
       <p class="muted">Для переносу на іншу іконку чи телефон: вставте скопійований рядок у поле URL, токен заповниться сам. Нікому його не надсилайте, він дає повний доступ.</p>
       <p class="muted">Без URL застосунок працює в демо-режимі з тестовими даними.</p>
-      <p class="muted">Версія застосунку: 44</p>
+      <p class="muted">Версія застосунку: 45</p>
+    </div>
+    <div class="card" id="safeCard">
+      <h3>Звірка і копії</h3>
+      <div id="safeInfo"></div>
+    </div>
+    <div class="card">
+      <h3>Кошик</h3>
+      <p class="muted" id="trashNote">Видалені операції можна повернути.</p>
+      <div id="trashList"></div>
     </div>
     <div class="card">
       <h3>Автозапис з Приват24</h3>
@@ -332,6 +347,7 @@ small.usd{display:block;font-size:11px;font-weight:500;color:var(--muted);margin
   <div class="sheet-top" id="dsheetTop"><div class="grab"></div><button class="xbtn" id="dsheetX" aria-label="Закрити">✕</button></div>
   <div class="dhead"><div class="dic" id="dIc"></div><div style="flex:1;min-width:0"><div class="dname" id="dName"></div><div class="muted" id="dSub"></div></div><button class="iconbtn" id="dEditBtn" title="Змінити"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button></div>
   <div class="dval" id="dVal"></div>
+  <div class="dbank" id="dBank"></div>
   <div class="dedit hidden" id="dEditBox">
     <label class="f" id="dEditLbl"></label>
     <div class="row" style="margin:0"><input id="dEdit" inputmode="decimal" autocomplete="off" enterkeyhint="done"><button class="btn sec" id="dEditSave" style="flex:0 0 auto;width:auto;padding:12px 18px">Зберегти</button></div>
@@ -385,7 +401,7 @@ const dayLabel = d => { const t=today(); const y=new Date(Date.now()-864e5); y.s
   if(d===t) return 'Сьогодні'; if(d===y.toISOString().slice(0,10)) return 'Вчора';
   const dt=new Date(d+'T12:00:00'); return dt.getDate()+' '+['січня','лютого','березня','квітня','травня','червня','липня','серпня','вересня','жовтня','листопада','грудня'][dt.getMonth()]+', '+DOW[dt.getDay()]; };
 const uid = () => (crypto.randomUUID? crypto.randomUUID(): String(Date.now())+Math.random()).replace(/-/g,'');
-const toast = m => { const t=$('#toast'); t.textContent=m; t.style.display='block'; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display='none',2200); };
+const toast = (m,act,fn) => { const t=$('#toast'); t.textContent=m; if(act){ const b=document.createElement('button'); b.textContent=act; b.onclick=()=>{ t.style.display='none'; fn(); }; t.appendChild(b); } t.style.display='block'; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display='none',act?6000:2200); };
 
 // Іконки: лінійні SVG у фінансовому стилі. Емодзі з колонки "Іконка" в Довіднику мають пріоритет.
 const nrm = x => String(x||'').toLowerCase().replace(/[’'‘ʼ`]/g,'').replace(/\s+/g,' ').trim();
@@ -500,6 +516,7 @@ function demoApi(action,p){
   if (!db) { db = makeDemo(); LS.set('demoDb5', db); }
   if (action==='init') return db.dict;
   if (action==='setOrder'||action==='deleteItem') return {};
+  if (action==='trash') return (db.trash||[]).slice().reverse();
   if (action==='importPrivat24') return {got:p.rows.length, added:0};
   if (action==='ops') return db.tx.filter(t=> p.kind==='exp'? (t.type==='expense'&&t.to===p.name) : p.kind==='inc'? (t.type==='income'&&t.from===p.name) : (t.from===p.name||t.to===p.name)).sort((a,b)=>a.date<b.date?1:-1).slice(0,400);
   if (action==='setBalance') { const a=db.dict.accounts.find(x=>x.name===p.name); if(a) a.balance=p.balance; LS.set('demoDb5',db); return {}; }
@@ -510,7 +527,8 @@ function demoApi(action,p){
   if (action==='batch') { p.items.forEach(it=>{
       if(it.action==='add'){ if(!db.tx.find(t=>t.id===it.tx.id)) db.tx.push(Object.assign({source:'PWA'},it.tx,{amountMain:it.tx.amount})); }
       if(it.action==='update'){ const t=db.tx.find(t=>t.id===it.id); if(t) Object.assign(t,it.fields,it.fields.amount!==undefined?{amountMain:it.fields.amount}:{}); }
-      if(it.action==='delete'){ db.tx=db.tx.filter(t=>t.id!==it.id); }
+      if(it.action==='restore'){ const t=(db.trash||[]).find(q=>q.id===it.id); if(t){ db.tx.push(t); db.trash=db.trash.filter(q=>q.id!==it.id); } }
+      if(it.action==='delete'){ const d=db.tx.find(t=>t.id===it.id); if(d) db.trash=(db.trash||[]).concat(Object.assign({deleted:new Date().toISOString()},d)); db.tx=db.tx.filter(t=>t.id!==it.id); }
       if(it.action==='confirm'){ it.items.forEach(x=>{ const t=(db.dict.inbox||[]).find(q=>q.id===x.id); if(t) db.tx.push(Object.assign({},t,x.fields||{},{auto:''})); db.dict.inbox=(db.dict.inbox||[]).filter(q=>q.id!==x.id); }); }
       if(it.action==='reject'){ db.dict.inbox=(db.dict.inbox||[]).filter(q=>!it.ids.includes(q.id)); } });
     LS.set('demoDb5',db); return p.items.map(()=>({ok:true})); }
@@ -539,7 +557,7 @@ let sent=[]; const doneInbox=new Set();
 const pend = () => sent.map(x=>x.it).concat(queue);
 function settle(it){ const M=new Set([month]), add=d=>{ if(d) M.add(d.slice(0,7)); };
   if(it.action==='add') add(it.tx.date); if(it.fields) add(it.fields.date);
-  if(it.action==='confirm') (it.snap||[]).forEach(t=>add(t.date));
+  if(it.action==='confirm'||it.action==='restore') (it.snap||[]).forEach(t=>add(t.date));
   sent.push({it,t:Date.now(),M});
   if(it.action==='confirm') it.items.forEach(x=>doneInbox.add(x.id)); if(it.action==='reject') it.ids.forEach(x=>doneInbox.add(x)); }
 // Список місяця m, запитаний о t0, уже містить усе прийняте раніше
@@ -580,12 +598,13 @@ function opsSync(force){ if(DEMO()) return Promise.resolve(); if(OPS.busy) retur
     OPS.byM=by; OPS.at=Date.now(); opsSave(); if(dCur) renderDList(localOps(dCur.name,dCur.kind)); }).finally(()=>{ OPS.busy=null; });
   return OPS.busy; }
 function localOps(name,kind,lim){ lim=lim||400; const hit=t=>kind==='exp'?t.type==='expense'&&t.to===name:kind==='inc'?t.type==='income'&&t.from===name:(t.type!=='income'&&t.from===name)||(t.type!=='expense'&&t.to===name);
-  const by=OPS.byM||{}, out=[]; const ms=[...new Set(Object.keys(by).concat(month))].sort().reverse(); const gone=new Set(pend().filter(q=>q.action==='delete').map(q=>q.id));
+  const by=OPS.byM||{}, out=[]; const ms=[...new Set(Object.keys(by).concat(month))].sort().reverse(); const gone=new Set(); pend().forEach(q=>{ if(q.action==='delete') gone.add(q.id); if(q.action==='restore') gone.delete(q.id); });
   for(const m of ms){ (m===month?view():by[m]).filter(t=>hit(t)&&!gone.has(t.id)).sort(newestFirst).forEach(t=>out.push(t)); if(out.length>=lim) break; }
   return out.slice(0,lim); }
 function opsMonthOf(id){ for(const m in (OPS.byM||{})) if(OPS.byM[m].some(t=>t.id===id)) return m; return null; }
 // Місяці, які зачепили відправлені зміни (крім поточного — його перечитує loadMonth)
 function touchedMonths(items){ const s=new Set(), add=d=>{ if(d) s.add(d.slice(0,7)); }; items.forEach(it=>{ if(it.action==='add') add(it.tx.date); if(it.action==='update'||it.action==='delete'){ const m=opsMonthOf(it.id); if(m) s.add(m); if(it.fields) add(it.fields.date); }
+    if(it.action==='restore') (it.snap||[]).forEach(t=>add(t.date));
     if(it.action==='confirm') it.items.forEach(x=>{ if(x.fields) add(x.fields.date); const t=((dict&&dict.inbox)||[]).find(q=>q.id===x.id); if(t) add(t.date); }); }); s.delete(month); return [...s]; }
 
 // ---------- завантаження ----------
@@ -616,6 +635,7 @@ function view(){
     if(it.action==='add' && it.tx.date.slice(0,7)===month && !list.find(t=>t.id===it.tx.id)) list.push(Object.assign({pending:wait,amountMain:it.tx.amount*(curRate(it.tx.currency)||1)},it.tx));
     if(it.action==='update'){ list=list.map(t=>t.id===it.id?Object.assign({},t,it.fields,{pending:wait,amountMain:t.amount?main(t)*it.fields.amount/t.amount:main(t)}):t); }
     if(it.action==='delete'){ list=list.filter(t=>t.id!==it.id); }
+    if(it.action==='restore'){ (it.snap||[]).forEach(t=>{ if(t.date.slice(0,7)===month && !list.find(x=>x.id===t.id)) list.push(Object.assign({},t,{pending:wait})); }); }
   }
   return list.sort(newestFirst);
 }
@@ -665,7 +685,7 @@ function dupPairs(){ const g={}, ok=dupOk(), out=[]; view().forEach(t=>{ const k
     if(sameSum(+x.amount,+y.amount)&&!ok.includes(dupKey(x.id,y.id))) out.push(isBank(x)?[x,y]:isBank(y)?[y,x]:(x.at||'')<=(y.at||'')?[x,y]:[y,x]); } }); return out; } // друга в парі — зайва: ручна або пізніша
 function renderDups(){ const P=dupPairs(); $('#dups').innerHTML=!P.length?'':'<div class="dup"><h4>Можливі дублі · '+P.length+'</h4>'+P.slice(0,10).map(([x,y])=>{ const src=t=>isBank(t)?'з банку':'вручну';
     return '<div class="dup-r"><b>'+esc(opName(x))+' · '+(x.amount===y.amount?fmtP(x.amount,x.currency):fmtP(x.amount,x.currency)+' і '+fmtP(y.amount,y.currency))+'</b><small>'+dm(x.date)+' · '+esc(x.type==='income'?x.to:x.from)+' · внесено двічі ('+src(x)+' і '+src(y)+')</small><div><button data-ok="'+esc(x.id)+'|'+esc(y.id)+'">Це різні</button><button class="del1" data-dup="'+esc(y.id)+'">Видалити одну</button></div></div>'; }).join('')+'</div>'; }
-$('#dups').onclick=e=>{ const o=e.target.closest('[data-ok]'), d=e.target.closest('[data-dup]'); if(o){ const [a,b]=o.dataset.ok.split('|'); dupMark(a,b); renderDups(); } if(d) deleteOp(d.dataset.dup); };
+$('#dups').onclick=e=>{ const o=e.target.closest('[data-ok]'), d=e.target.closest('[data-dup]'); if(o){ const [a,b]=o.dataset.ok.split('|'); dupMark(a,b); renderDups(); } if(d&&confirm('Видалити одну з двох? Її можна буде повернути з кошика.')) deleteOp(d.dataset.dup); };
 
 let ibxAll=false;
 function renderInbox(){
@@ -688,7 +708,7 @@ $('#inbox').onclick=e=>{
   const b=e.target.closest('.tx'); if(b){ const t=L.find(x=>x.id===b.dataset.id); if(t) openForm(t,{inbox:true}); }
 };
 function render(){
-  renderHome(); renderDups(); renderInbox();
+  renderHome(); renderDups(); renderInbox(); renderSafe();
   $('#monthLbl').textContent = monthLabel(month);
   const list = view(); const q=$('#q').value.trim().toLowerCase();
   let exp=0, inc=0; list.forEach(t=>{ if(t.type==='expense') exp+=main(t); if(t.type==='income') inc+=main(t); });
@@ -1044,6 +1064,7 @@ function openDetail(kind,name){
   const {s}=monthSums(); const bg = kind==='acc'?COL.acc:kind==='inc'?COL.inc:expColor(s.e[name]||0,it.limit);
   $('#dIc').style.background=bg; $('#dIc').innerHTML=icon(name,24);
   $('#dName').textContent=name;
+  const bk=kind==='acc'?bankRow(name):null; $('#dBank').innerHTML=bk?'У банку '+neg(bk.bank,bk.cur)+' · '+diffTxt(bk)+(bk.wait?'<br>чекає підтвердження '+sgn(bk.wait,bk.cur):'')+'<br>звірено '+agoTxt(bk.at):'';
   if(kind==='acc'){
     $('#dSub').textContent='Рахунок · '+(it.currency||'UAH')+(it.inBalance===false?' · поза балансом':'');
     const b=it.balance||0; $('#dVal').innerHTML=(b<0?'−':'')+fmtP(b,it.currency)+(it.currency==='UAH'&&usdRate()?'<small class="usd">≈ $'+Math.round(Math.abs(b)/usdRate())+'</small>':'');
@@ -1149,7 +1170,8 @@ async function saveForm(){
 }
 async function deleteCurrent(){
   if(!editId) return;
-  enqueue(inboxMode?{action:'reject',ids:[editId]}:{action:'delete', id:editId}); closeForm(); render(); toast(inboxMode?'Відхилено':'Видалено'); statsAt=0;
+  if(!inboxMode){ const id=editId; closeForm(); return deleteOp(id); }
+  enqueue({action:'reject',ids:[editId]}); closeForm(); render(); toast('Відхилено'); statsAt=0;
   if(await flush()) loadMonth();
 }
 
@@ -1212,7 +1234,38 @@ $('#catList').onclick=e=>{ const b=e.target.closest('.crow'); if(b) selectCat(b.
 
 // Свайп по операції справа наліво → кнопка «Видалити»
 let rowSwiped=false; document.addEventListener('touchstart',()=>{ rowSwiped=false; },{passive:true,capture:true});
-async function deleteOp(id){ enqueue({action:'delete',id}); statsAt=0; render(); if(dCur) renderDList(DEMO()?(dOps||[]).filter(t=>t.id!==id):localOps(dCur.name,dCur.kind),!DEMO()&&!OPS.byM); toast('Видалено'); if(await flush()) loadMonth(); }
+function findOp(id){ const t=view().find(x=>x.id===id); if(t) return t; for(const m in (OPS.byM||{})){ const x=OPS.byM[m].find(q=>q.id===id); if(x) return x; } return (dOps||[]).find(x=>x.id===id); }
+async function deleteOp(id){ const t=findOp(id); enqueue({action:'delete',id}); statsAt=0; render(); if(dCur) renderDList(DEMO()?(dOps||[]).filter(t=>t.id!==id):localOps(dCur.name,dCur.kind),!DEMO()&&!OPS.byM);
+  if(t) toast('Видалено','Повернути',()=>restoreOp(t)); else toast('Видалено'); if(await flush()) loadMonth(); }
+async function restoreOp(t){ const c=Object.assign({},t); delete c.pending; delete c.deleted; enqueue({action:'restore',id:t.id,snap:[c]}); statsAt=0; render(); if(dCur) renderDList(DEMO()?[c].concat(dOps||[]).sort(newestFirst):localOps(dCur.name,dCur.kind),!DEMO()&&!OPS.byM);
+  toast('Повернуто'); if(await flush()) loadMonth(); }
+
+// ---------- звірка з банком, копії, кошик ----------
+const agoTxt = ms => { const h=(Date.now()-ms)/36e5; return h<1?'щойно':h<24?Math.round(h)+' год тому':Math.round(h/24)+' дн тому'; };
+// Скільки у Finance стане, коли підтвердити все, що чекає; саме це порівнюємо з банком
+function bankRow(name){ const M=dict&&dict.safe&&dict.safe.mono; if(!M||!M.bal||M.bal[name]===undefined) return null; const a=dict.accounts.find(x=>x.name===name); if(!a) return null;
+  let wait=0; inboxView().forEach(t=>effects(t).forEach(e=>{ if(e[0]===name) wait+=e[1]; }));
+  const r=x=>Math.round(x*100)/100; return {name,cur:a.currency,bank:M.bal[name],fin:a.balance||0,wait:r(wait),diff:r(M.bal[name]-(a.balance||0)-wait),at:M.balAt*1000}; }
+const sgn = (v,c) => (v<0?'−':v>0?'+':'')+fmtP(v,c);
+const neg = (v,c) => (v<0?'−':'')+fmtP(v,c);
+const diffTxt = b => Math.abs(b.diff)<0.01?'збігається з банком':'<b>різниця '+sgn(b.diff,b.cur)+'</b>';
+function safeProblem(){ if(DEMO()||!dict||!dict.safe) return ''; const M=dict.safe.mono, B=dict.safe.backup;
+  if(M&&M.err&&(!M.at||Date.now()-M.at*1000>5*36e5)) return 'Monobank не оновлюється'+(M.at?' з '+new Date(M.at*1000).toLocaleString('uk',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'');
+  if(M&&M.at&&Date.now()-M.at*1000>7*36e5) return 'Monobank не оновлювався '+agoTxt(M.at*1000).replace(' тому','');
+  if(B&&(B.err&&!B.at||B.at&&Date.now()-new Date(B.at)>50*36e5)) return 'Копія таблиці не створюється'+(B.at?': остання '+agoTxt(+new Date(B.at)):'');
+  const d=M&&M.bal?Object.keys(M.bal).map(bankRow).filter(b=>b&&Math.abs(b.diff)*(curRate(b.cur)||1)>=100):[]; if(d.length) return d[0].name+': різниця з банком '+sgn(d[0].diff,d[0].cur)+(d.length>1?' і ще '+(d.length-1):''); return ''; }
+function renderSafe(){ const p=safeProblem(), el=$('#alertBar'); el.classList.toggle('hidden',!p); el.textContent=p?p+' ›':'';
+  const S=dict&&dict.safe, box=$('#safeInfo'); if(DEMO()||!S){ box.innerHTML='<p class="muted">'+(DEMO()?'Доступно після підключення до таблиці.':'Дані ще не прийшли.')+'</p>'; return; }
+  const M=S.mono, B=S.backup, rows=M&&M.bal?Object.keys(M.bal).map(bankRow).filter(Boolean):[];
+  box.innerHTML=rows.map(b=>'<div class="trow"><div><b>'+esc(b.name)+'</b><small>У банку '+neg(b.bank,b.cur)+' · у Finance '+neg(b.fin,b.cur)+(b.wait?' · чекає підтвердження '+sgn(b.wait,b.cur):'')+'</small></div><small'+(Math.abs(b.diff)<0.01?'':' style="color:var(--amber)"')+'>'+(Math.abs(b.diff)<0.01?'✓ збігається':sgn(b.diff,b.cur))+'</small></div>').join('')+
+    '<p class="muted">Monobank: '+(M&&M.at?'оновлено '+agoTxt(M.at*1000):'ще не звірено')+(M&&M.err?'. Помилка: '+esc(M.err):'')+'. Оновлюється кожні 2 години.</p><p class="muted">Копія таблиці: '+(B&&B.at?agoTxt(+new Date(B.at))+', операцій '+B.rows:'ще немає')+(B&&B.err?'. Помилка: '+esc(B.err):'')+'. Створюється щоночі, у папці «Finance копії» на Google Диску.</p>'; }
+$('#alertBar').onclick=()=>{ document.querySelector('nav [data-v=settings]').click(); setTimeout(()=>$('#safeCard').scrollIntoView({block:'start'}),50); };
+let trash=[], trashN=5;
+function renderTrash(){ $('#trashNote').textContent=trash.length?'Видалені операції можна повернути.':'Кошик порожній.';
+  $('#trashList').innerHTML=trash.slice(0,trashN).map(t=>'<div class="trow"><div><b>'+esc(opName(t))+' · '+fmtP(t.amount,t.currency)+'</b><small>'+dm(t.date)+'.'+t.date.slice(0,4)+' · '+esc(t.type==='income'?t.to:t.from)+' · видалено '+agoTxt(+new Date(t.deleted))+'</small></div><button data-back="'+esc(t.id)+'">Повернути</button></div>').join('')+(trash.length>trashN?'<div class="trow"><button data-more="1" style="flex:1">Показати ще</button></div>':''); }
+async function trashLoad(){ renderSafe(); try{ await flush(); trash=await api('trash')||[]; renderTrash(); }catch(e){ $('#trashNote').textContent='Кошик не завантажився: '+e.message; } }
+document.querySelector('nav [data-v=settings]').addEventListener('click',()=>{ trashN=5; trashLoad(); });
+$('#trashList').onclick=e=>{ if(e.target.closest('[data-more]')){ trashN+=20; renderTrash(); return; } const b=e.target.closest('[data-back]'); if(!b) return; const t=trash.find(x=>x.id===b.dataset.back); if(!t) return; trash=trash.filter(x=>x!==t); renderTrash(); restoreOp(t); };
 function rowSwipe(box){
   const W=100; let g=null, open=null, block=false;
   const put=(el,x,anim)=>{ el.style.transition=anim?'transform .2s ease-out':'none'; el.style.transform=x?'translateX('+x+'px)':''; };
