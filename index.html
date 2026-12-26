@@ -279,7 +279,7 @@ small.usd{display:block;font-size:11px;font-weight:500;color:var(--muted);margin
       <button class="btn sec" id="cfgCopy">Скопіювати підключення</button>
       <p class="muted">Для переносу на іншу іконку чи телефон: вставте скопійований рядок у поле URL, токен заповниться сам. Нікому його не надсилайте, він дає повний доступ.</p>
       <p class="muted">Без URL застосунок працює в демо-режимі з тестовими даними.</p>
-      <p class="muted">Версія застосунку: 47</p>
+      <p class="muted">Версія застосунку: 48</p>
     </div>
     <div class="card" id="safeCard">
       <h3>Звірка і копії</h3>
@@ -375,7 +375,7 @@ const LS = {
 };
 const cfg = LS.get('cfg',{url:'',token:''});
 // Кеші належать одному підключенню: після демо чи зміни адреси старі звіти й місяці не можна показувати
-if(LS.get('cacheUrl',null)!==cfg.url){ try{ Object.keys(localStorage).filter(k=>k==='stats'||k==='statsAt'||k==='dict'||k==='queue'&&!cfg.url||k.startsWith('m:')||k.startsWith('ops:')).forEach(k=>localStorage.removeItem(k)); }catch(e){} LS.set('cacheUrl',cfg.url); }
+if(LS.get('cacheUrl',null)!==cfg.url){ try{ Object.keys(localStorage).filter(k=>k==='stats'||k==='statsAt'||k==='dict'||k==='boot'||k==='queue'&&!cfg.url||k.startsWith('m:')||k.startsWith('ops:')).forEach(k=>localStorage.removeItem(k)); }catch(e){} LS.set('cacheUrl',cfg.url); }
 const DEMO = () => !cfg.url;
 let dict = LS.get('dict', null);
 let month = new Date().toISOString().slice(0,7);
@@ -468,9 +468,9 @@ const colorOf = n => { let h=0; for(const c of String(n)) h=(h*31+c.charCodeAt(0
 // ---------- API ----------
 async function api(action, payload={}) {
   if (DEMO()) return demoApi(action,payload);
-  if (action==='list'||action==='init'||action==='all') {
+  if (action==='list'||action==='init'||action==='all'||action==='boot') {
     const u = new URL(cfg.url); u.searchParams.set('action',action); u.searchParams.set('token',cfg.token);
-    if (payload.month) u.searchParams.set('month',payload.month);
+    ['month','ver','day'].forEach(k=>{ if(payload[k]) u.searchParams.set(k,payload[k]); });
     const r = await fetch(u, {redirect:'follow'}); const j = await r.json();
     if (!j.ok) throw new Error(j.error); return j.data;
   }
@@ -513,7 +513,7 @@ async function importP24(file){
     info.textContent='Знайдено '+rows.length+' операцій ('+ds[0]+' — '+ds[ds.length-1]+'). Надсилаю…';
     let added=0; for(let i=0;i<rows.length;i+=300){ const r=await api('importPrivat24',{rows:rows.slice(i,i+300)}); added+=r.added||0; }
     info.textContent='Готово: у файлі '+rows.length+', чекають підтвердження у стрічці '+added+'. Решта вже були або це перекази між своїми картками.';
-    if(added){ await loadDict().catch(()=>{}); loadMonth(); stats=null; }
+    if(added){ boot(true); stats=null; }
   }catch(e){ info.textContent='Помилка: '+e.message; }
 }
 
@@ -522,6 +522,7 @@ function demoApi(action,p){
   let db = LS.get('demoDb5', null);
   if (!db) { db = makeDemo(); LS.set('demoDb5', db); }
   if (action==='init') return db.dict;
+  if (action==='boot') return {ver:Date.now(), day:'', init:db.dict, lists:{[p.month]:demoApi('list',p)}};
   if (action==='setOrder'||action==='deleteItem') return {};
   if (action==='trash') return (db.trash||[]).slice().reverse();
   if (action==='importPrivat24') return {got:p.rows.length, added:0};
@@ -565,29 +566,58 @@ const pend = () => sent.map(x=>x.it).concat(queue);
 function settle(it){ const M=new Set([month]), add=d=>{ if(d) M.add(d.slice(0,7)); };
   if(it.action==='add') add(it.tx.date); if(it.fields) add(it.fields.date);
   if(it.action==='confirm'||it.action==='restore') (it.snap||[]).forEach(t=>add(t.date));
-  sent.push({it,t:Date.now(),M});
+  sent.push({it,t:Date.now(),M,d:true}); // d — залишки в dict цього ще не враховують
   if(it.action==='confirm') it.items.forEach(x=>doneInbox.add(x.id)); if(it.action==='reject') it.ids.forEach(x=>doneInbox.add(x)); }
 // Список місяця m, запитаний о t0, уже містить усе прийняте раніше
-function unsettle(m,t0){ sent=sent.filter(x=>{ if(x.t<=t0) x.M.delete(m); return x.M.size; }); }
+function unsettle(m,t0){ sent=sent.filter(x=>{ if(x.t<=t0) x.M.delete(m); return x.M.size||x.d; }); }
+function undict(t0){ sent=sent.filter(x=>{ if(x.t<=t0) x.d=false; return x.M.size||x.d; }); }
 async function doFlush(){
   if(!queue.length) return true;
   try{
     const items = queue.slice(), months = touchedMonths(items);
-    const res = await api('batch',{items:items.map(it=>{ const c=Object.assign({},it); delete c.snap; delete c.tries; return c; })});
-    const failed = [];
-    (res||[]).forEach((r,i)=>{ if(!r.ok) failed.push(items[i]); else settle(items[i]); });
+    const res = await api('batch',{items:items.map(it=>{ const c=Object.assign({},it); delete c.snap; delete c.old; delete c.tries; return c; }), want:{months:[...new Set([month,...months])]}});
+    const failed = [], fresh = !Array.isArray(res);
+    ((fresh?res.res:res)||[]).forEach((r,i)=>{ if(!r.ok) failed.push(items[i]); else settle(items[i]); });
     // невдалі лишаються в черзі (до 5 спроб): сервер міг бути зайнятий
     const again=failed.filter(it=>(it.tries=(it.tries||0)+1)<5), lost=failed.length-again.length;
     queue = again.concat(queue.slice(items.length));
     if (lost) toast('Не збереглось: '+lost+'. Внесіть ще раз'), console.warn(failed);
     saveQueue();
-    loadDict().then(render).catch(()=>{}); // оновити залишки рахунків
-    const t0=Date.now(); months.forEach(m=>api('list',{month:m}).then(l=>{ unsettle(m,t0); LS.set('m:'+m,l); opsSetMonth(m,l); }).catch(()=>{}));
+    if(fresh&&res.init) applyBundle(res); // свіжі залишки й місяці прийшли разом із відповіддю
+    else { const t0=Date.now(); loadDict().then(render).catch(()=>{}); [...new Set([month,...months])].forEach(m=>api('list',{month:m}).then(l=>{ takeMonth(m,l,t0); render(); }).catch(()=>{})); }
+    render();
     return true;
   }catch(e){ console.warn('flush',e); return false; }
 }
 function enqueue(item){ if(item.action==='confirm') item.snap=item.items.map(x=>{ const t=((dict&&dict.inbox)||[]).find(q=>q.id===x.id); return t&&confirmed(t,x.fields); }).filter(Boolean);
+  if(item.action==='update'||item.action==='delete') item.old=findOp(item.id);
   queue.push(item); saveQueue(); }
+// Залишок рахунку разом зі змінами, яких сервер ще не врахував: цифра на екрані міняється одразу
+function balDelta(){ const D={}, put=(t,k)=>{ if(t) effects(t).forEach(e=>{ const n=String(e[0]).trim(); D[n]=(D[n]||0)+e[1]*k; }); };
+  sent.filter(x=>x.d).map(x=>x.it).concat(queue).forEach(it=>{
+    if(it.action==='add') put(it.tx,1);
+    if(it.action==='confirm'||it.action==='restore') (it.snap||[]).forEach(t=>put(t,1));
+    if(it.action==='delete') put(it.old,-1);
+    if(it.action==='update'&&it.old){ put(it.old,-1); put(withFields(it.old,it.fields),1); } });
+  return D; }
+const balOf = a => { const d=(sent.length||queue.length)?balDelta()[a.name]||0:0; return Math.round(((a.balance||0)+d)*100)/100; };
+// Операція з правками; сума зарахування змінюється пропорційно, якщо її не задали окремо
+function withFields(t,f){ const x=Object.assign({},t,f||{}); if(f&&f.amount!==undefined&&!f.amountTo) x.amountTo=t.amount&&t.amountTo?t.amountTo*f.amount/t.amount:f.amount; return x; }
+
+// ---------- один пакет замість кількох запитів ----------
+const monT={}; let dictT=0;
+function takeMonth(m,l,t0){ if((monT[m]||0)>t0) return; monT[m]=t0; unsettle(m,t0); LS.set('m:'+m,l); if(m===month) txs=l; opsSetMonth(m,l); }
+function applyBundle(b){ const B=LS.get('boot',{})||{}; if(b.ver<(B.ver||0)) return; // запізніла відповідь зі старішими даними
+  const now=Date.now(); dict=b.init; dictT=now; LS.set('dict',dict); buildIcons(); undict(now);
+  Object.keys(b.lists||{}).forEach(m=>takeMonth(m,b.lists[m],now));
+  LS.set('boot',{ver:b.ver,day:b.day,m:b.ver===B.ver?[...new Set((B.m||[]).concat(Object.keys(b.lists)))]:Object.keys(b.lists)}); }
+let booting=null;
+function boot(force){ if(booting) return booting; booting=(async()=>{
+    try{ if(queue.length) await flush(); const m=month, B=LS.get('boot',{})||{}, q={month:m};
+      if(!force&&dict&&B.ver&&(B.m||[]).includes(m)&&LS.get('m:'+m,null)){ q.ver=B.ver; q.day=B.day; }
+      const r=await api('boot',q); if(!r.same) applyBundle(r); setBanner(''); }
+    catch(e){ setBanner((dict?'Офлайн або помилка: ':'Не вдалося завантажити довідник: ')+e.message+(dict?'. Показано збережені дані.':'')); }
+    render(); })().finally(()=>{ booting=null; }); return booting; }
 
 // ---------- локальна копія історії (IndexedDB): картки відкриваються без сервера ----------
 const OPS={byM:null, at:0, busy:null}; const OPS_TTL=12*3600e3;
@@ -616,13 +646,15 @@ function touchedMonths(items){ const s=new Set(), add=d=>{ if(d) s.add(d.slice(0
 
 // ---------- завантаження ----------
 async function loadDict(){
-  try{ dict = await api('init'); LS.set('dict',dict); }catch(e){ if(!dict) throw e; }
+  const t0=Date.now();
+  try{ const d = await api('init'); if(t0>=dictT){ dict=d; dictT=t0; LS.set('dict',dict); undict(t0); } }catch(e){ if(!dict) throw e; }
   buildIcons();
 }
 async function loadMonth(){
   const m=month, key='m:'+m;
   txs = LS.get(key, null) || (OPS.byM&&OPS.byM[m]) || []; render();
-  try{ await flush(); const t0=Date.now(); const fresh = await api('list',{month:m}); unsettle(m,t0); LS.set(key,fresh); if(m===month) txs=fresh; opsSetMonth(m,fresh); setBanner(''); }
+  try{ const s=Date.now(); await flush(); if((monT[m]||0)>=s){ setBanner(''); render(); return; }
+    const t0=Date.now(); takeMonth(m, await api('list',{month:m}), t0); setBanner(''); }
   catch(e){ setBanner('Офлайн або помилка: '+e.message+'. Показано збережені дані.'); }
   render();
 }
@@ -633,7 +665,7 @@ function setBanner(m){ $('#banner').innerHTML = DEMO()? '<div class="banner">Д�
 const newestFirst = (a,b) => a.date<b.date?1:a.date>b.date?-1:((a.at||'')<(b.at||'')?1:(a.at||'')>(b.at||'')?-1:0);
 const curRate = c => c==='UAH'||!c?1:((dict&&dict.rates&&dict.rates[c])||0);
 // Операція такою, якою вона стане після підтвердження
-function confirmed(t,f){ const x=Object.assign({},t,f||{}); x.amountMain=t.amount?main(t)*x.amount/t.amount:x.amount*(curRate(x.currency)||1); x.auto=f?'вручну':t.auto==='?'?'підтверджено':t.auto; return x; }
+function confirmed(t,f){ const x=withFields(t,f); x.amountMain=t.amount?main(t)*x.amount/t.amount:x.amount*(curRate(x.currency)||1); x.auto=f?'вручну':t.auto==='?'?'підтверджено':t.auto; return x; }
 function view(){
   let list = txs.slice();
   const nQ=new Set(queue);
@@ -705,7 +737,7 @@ function renderInbox(){
       '<button class="ab no" data-no="'+esc(t.id)+'" aria-label="Відхилити">✕</button><button class="ab yes" data-yes="'+esc(t.id)+'" aria-label="Підтвердити"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg></button></div>'+(dup[t.id]?'<div class="ibx-w">Схоже на дубль: '+esc(opName(dup[t.id]))+', '+fmtP(dup[t.id].amount,dup[t.id].currency)+', '+dm(dup[t.id].date)+'</div>':'')).join('')+
     (L.length>show.length?'<div class="ibx-h" style="padding-top:8px"><button data-more="1">Показати всі</button></div>':'')+'</div>';
 }
-async function sendInbox(item,msg){ enqueue(item); render(); toast(msg); statsAt=0; if(await flush()) loadMonth(); }
+async function sendInbox(item,msg){ enqueue(item); render(); toast(msg); statsAt=0; await flush(); }
 $('#inbox').onclick=e=>{
   const y=e.target.closest('[data-yes]'), n=e.target.closest('[data-no]'), L=inboxView();
   if(e.target.closest('[data-more]')){ ibxAll=true; renderInbox(); return; }
@@ -744,7 +776,12 @@ const MON_S = ['січ','лют','бер','кві','тра','чер','лип','�
 const monthsBetween = (a,b) => { const out=[]; let m=a; let g=0; while(m<=b && g++<600){ out.push(m); m=shiftMonth(m,1);} return out; };
 const fmtK = v => { const a=Math.abs(v); return (a>=1e6? (v/1e6).toFixed(1)+'M' : a>=1e4? Math.round(v/1e3)+'k' : String(Math.round(v))); };
 
+// Ті самі агрегати, що й на сервері, але з копії історії в телефоні
+function localStats(){ const g={}; Object.keys(OPS.byM).concat(OPS.byM[month]?[]:[month]).forEach(m=>{ (m===month?view():OPS.byM[m]).forEach(t=>{ if(t.type!=='expense'&&t.type!=='income') return;
+    const k=m+'|'+(t.type==='expense'?'e':'i')+'|'+(t.type==='expense'?t.to:t.from); const a=g[k]=g[k]||[0,0]; a[0]+=t.amountMain||t.amount||0; a[1]++; }); });
+  return Object.keys(g).map(k=>{ const p=k.split('|'); return [p[0],p[1],p[2],Math.round(g[k][0]*100)/100,g[k][1]]; }); }
 async function loadStats(force){
+  if(!DEMO()){ await opsLoad(); if(OPS.byM){ stats=localStats(); statsAt=Date.now(); LS.set('stats',stats); LS.set('statsAt',statsAt); return; } }
   if(!force && stats && Date.now()-statsAt < 10*60e3) return;
   try{ await flush(); stats = await api('stats'); statsAt=Date.now(); LS.set('stats',stats); LS.set('statsAt',statsAt); }
   catch(e){ if(!stats) toast('Звіти: '+e.message); }
@@ -796,7 +833,7 @@ function baseOpts(){
 // ---------- капітал, частка заощаджень, прогноз ----------
 const usd$ = v => (v<0?'−':'')+'$'+Math.round(Math.abs(v));
 function capNow(){ const R=(dict&&dict.rates)||{}; if(!R.USD) return null; let x=0;
-  for(const a of dict.accounts){ if(a.inBalance===false||!a.balance) continue; const r=a.currency==='UAH'?1:R[a.currency]; if(!r) return null; x+=a.balance*r; } return x/R.USD; }
+  for(const a of dict.accounts){ const b=balOf(a); if(a.inBalance===false||!b) continue; const r=a.currency==='UAH'?1:R[a.currency]; if(!r) return null; x+=b*r; } return x/R.USD; }
 function rateOf(m){ const h=(dict&&dict.usdHist)||{}; if(h[m]) return h[m]; const ks=Object.keys(h).sort(); if(ks.length&&m<ks[0]) return h[ks[0]]; return usdRate(); }
 // Капітал на кінець місяця: сьогодні — залишки, далі назад — збережені знімки, до першого знімка — мінус накопичення в $
 function capitalSeries(){
@@ -990,14 +1027,14 @@ function renderHome(){
   const {s,exp,inc}=monthSums(); const sign=c=>(CUR_SIGN[c]||c);
   const accs=dict.accounts;
   const R=dict.rates||{}; const rate=c=>c==='UAH'?1:(R[c]||0);
-  const bal=dict.accounts.filter(a=>a.inBalance!==false).reduce((x,a)=>x+(a.balance||0)*rate(a.currency),0);
+  const bal=dict.accounts.filter(a=>a.inBalance!==false).reduce((x,a)=>x+balOf(a)*rate(a.currency),0);
   if(R.USD){ const usd=bal/R.USD; $('#hBal').textContent=(usd<0?'−':'')+'$'+Math.round(Math.abs(usd));
     $('#hBalNote').textContent='≈ '+fmtBig(bal)+' · НБУ '+R.USD.toFixed(2); }
   else { $('#hBal').textContent=(bal<0?'−':'')+fmtBig(bal); $('#hBalNote').textContent=''; } setUah('#hExp',exp); setUah('#hInc',inc);
   setUah('#hSav',inc-exp,true); $('#hSav').className=inc-exp>=0?'pos':'neg';
   $('#cInc').innerHTML=padRow(dict.income.map(it=>{ const v=s.i[it.name]||0;
     return coinHtml('inc',it,{text:fmt(v,it.currency==='USD'?'USD':'UAH')},it.limit?String(it.limit):'',COL.inc); }).join(''));
-  $('#cAcc').innerHTML=padRow(accs.map(it=>{ const b=it.balance||0;
+  $('#cAcc').innerHTML=padRow(accs.map(it=>{ const b=balOf(it);
     return coinHtml('acc',it,{text:(b<0?'−':'')+fmt(b,it.currency)},'',COL.acc); }).join(''));
   $('#cExp').innerHTML=dict.expense.filter(a=>a.show!==false).map(it=>{ const v=s.e[it.name]||0; const c=expColor(v,it.limit);
     return coinHtml('exp',it,{text:fmt(v),color:c},it.limit?String(it.limit):'', it.limit&&v? fillBg(c, v/it.limit) : (it.limit&&!v? COL.grey : c)); }).join('');
@@ -1087,7 +1124,7 @@ function openDetail(kind,name){
   const bk=kind==='acc'?bankRow(name):null; $('#dBank').innerHTML=bk?'У банку '+neg(bk.bank,bk.cur)+' · '+diffTxt(bk)+(bk.wait?'<br>чекає підтвердження '+sgn(bk.wait,bk.cur):'')+'<br>звірено '+agoTxt(bk.at):'';
   if(kind==='acc'){
     $('#dSub').textContent='Рахунок · '+(it.currency||'UAH')+(it.inBalance===false?' · поза балансом':'');
-    const b=it.balance||0; $('#dVal').innerHTML=(b<0?'−':'')+fmtP(b,it.currency)+(it.currency==='UAH'&&usdRate()?'<small class="usd">≈ $'+Math.round(Math.abs(b)/usdRate())+'</small>':'');
+    const b=balOf(it); $('#dVal').innerHTML=(b<0?'−':'')+fmtP(b,it.currency)+(it.currency==='UAH'&&usdRate()?'<small class="usd">≈ $'+Math.round(Math.abs(b)/usdRate())+'</small>':'');
     $('#dEditLbl').textContent='Змінити залишок'; $('#dEdit').value=b; $('#dEditHint').textContent='Різниця запишеться як коригування залишку, операції не зміняться.';
     $('#dAdd').textContent='Додати витрату з цього рахунку';
   } else {
@@ -1185,21 +1222,20 @@ async function saveForm(){
   else if(editId){ enqueue({action:'update', id:editId, fields:data}); }
   else { const cur=acc.currency||'UAH'; enqueue({action:'add', tx:Object.assign({id:newId, at:new Date().toISOString().slice(0,19), currency:cur, currencyTo:fType==='transfer'?curOf(to):cur}, data)}); }
   closeForm(); render(); toast(inboxMode?'Внесено':editId?'Збережено':'Додано'); statsAt=0;
-  const d=data.date.slice(0,7); if(d!==month){ month=d; }
-  if(await flush()) loadMonth();
+  const d=data.date.slice(0,7); if(d!==month){ month=d; loadMonth(); } else await flush();
 }
 async function deleteCurrent(){
   if(!editId) return;
   if(!inboxMode){ const id=editId; closeForm(); return deleteOp(id); }
   enqueue({action:'reject',ids:[editId]}); closeForm(); render(); toast('Відхилено'); statsAt=0;
-  if(await flush()) loadMonth();
+  await flush();
 }
 
 // ---------- події ----------
 $('#prevM').onclick=()=>{month=shiftMonth(month,-1); loadMonth();};
 $('#nextM').onclick=()=>{month=shiftMonth(month,1); loadMonth();};
 $('#balBtn').onclick=()=>{ $('#balPop').classList.toggle('hidden'); $('#balBtn').classList.toggle('on'); };
-$('#syncBtn').onclick=async()=>{ setSync(true); statsAt=0; await loadDict().catch(e=>toast(e.message)); await loadMonth(); await opsSync(true).catch(()=>{}); setSync(false); };
+$('#syncBtn').onclick=async()=>{ setSync(true); statsAt=0; await boot(true); await opsSync(true).catch(()=>{}); setSync(false); };
 $('#q').oninput=render;
 $('#addBtn').onclick=()=>openForm(null);
 $('#sheetBg').onclick=closeForm;
@@ -1256,16 +1292,16 @@ $('#catList').onclick=e=>{ const b=e.target.closest('.crow'); if(b) selectCat(b.
 let rowSwiped=false; document.addEventListener('touchstart',()=>{ rowSwiped=false; },{passive:true,capture:true});
 function findOp(id){ const t=view().find(x=>x.id===id); if(t) return t; for(const m in (OPS.byM||{})){ const x=OPS.byM[m].find(q=>q.id===id); if(x) return x; } return (dOps||[]).find(x=>x.id===id); }
 async function deleteOp(id){ const t=findOp(id); enqueue({action:'delete',id}); statsAt=0; render(); if(dCur) renderDList(DEMO()?(dOps||[]).filter(t=>t.id!==id):localOps(dCur.name,dCur.kind),!DEMO()&&!OPS.byM);
-  if(t) toast('Видалено','Повернути',()=>restoreOp(t)); else toast('Видалено'); if(await flush()) loadMonth(); }
+  if(t) toast('Видалено','Повернути',()=>restoreOp(t)); else toast('Видалено'); await flush(); }
 async function restoreOp(t){ const c=Object.assign({},t); delete c.pending; delete c.deleted; enqueue({action:'restore',id:t.id,snap:[c]}); statsAt=0; render(); if(dCur) renderDList(DEMO()?[c].concat(dOps||[]).sort(newestFirst):localOps(dCur.name,dCur.kind),!DEMO()&&!OPS.byM);
-  toast('Повернуто'); if(await flush()) loadMonth(); }
+  toast('Повернуто'); await flush(); }
 
 // ---------- звірка з банком, копії, кошик ----------
 const agoTxt = ms => { const h=(Date.now()-ms)/36e5; return h<1?'щойно':h<24?Math.round(h)+' год тому':Math.round(h/24)+' дн тому'; };
 // Скільки у Finance стане, коли підтвердити все, що чекає; саме це порівнюємо з банком
 function bankRow(name){ const M=dict&&dict.safe&&dict.safe.mono; if(!M||!M.bal||M.bal[name]===undefined) return null; const a=dict.accounts.find(x=>x.name===name); if(!a) return null;
   let wait=0; inboxView().forEach(t=>effects(t).forEach(e=>{ if(e[0]===name) wait+=e[1]; }));
-  const r=x=>Math.round(x*100)/100; return {name,cur:a.currency,bank:M.bal[name],fin:a.balance||0,wait:r(wait),diff:r(M.bal[name]-(a.balance||0)-wait),at:M.balAt*1000}; }
+  const r=x=>Math.round(x*100)/100; return {name,cur:a.currency,bank:M.bal[name],fin:balOf(a),wait:r(wait),diff:r(M.bal[name]-balOf(a)-wait),at:M.balAt*1000}; }
 const sgn = (v,c) => (v<0?'−':v>0?'+':'')+fmtP(v,c);
 const neg = (v,c) => (v<0?'−':'')+fmtP(v,c);
 const diffTxt = b => Math.abs(b.diff)<0.01?'збігається з банком':'<b>різниця '+sgn(b.diff,b.cur)+'</b>';
@@ -1354,8 +1390,8 @@ $('#ntfCopy').onclick=()=>{ if(!ntf){ toast(DEMO()?'Спершу підключ�
   const u=cfg.url+'?action=notify&key='+ntf.key; navigator.clipboard.writeText(u).then(()=>toast('Адресу скопійовано'),()=>toast('Не вдалося скопіювати')); };
 $('#p24btn').onclick=()=>$('#p24file').click();
 $('#p24file').onchange=e=>{ const f=e.target.files[0]; e.target.value=''; if(f) importP24(f); };
-$('#flushBtn').onclick=async()=>{ toast(await flush()?'Синхронізовано':'Немає звʼязку'); loadMonth(); };
-window.addEventListener('online', ()=>flush().then(loadMonth));
+$('#flushBtn').onclick=async()=>{ toast(await flush()?'Синхронізовано':'Немає звʼязку'); boot(); };
+window.addEventListener('online', ()=>boot());
 // Ярлик: ?add=1 відкриває форму одразу (для Команд / кнопки дії)
 // Старт: спершу миттєво показуємо збережене на телефоні, потім тихо оновлюємо з сервера
 (async()=>{
@@ -1365,13 +1401,11 @@ window.addEventListener('online', ()=>flush().then(loadMonth));
   homeStart();
   if(new URLSearchParams(location.search).get('add') && dict) openForm(null);
   setSync(true);
-  const pDict = loadDict().catch(e=>{ if(!dict) setBanner('Не вдалося завантажити довідник: '+e.message); });
-  const pMonth = loadMonth();
-  await Promise.all([pDict,pMonth]); render(); setSync(false);
+  await boot(); setSync(false);
   await loadStats().catch(()=>{}); // звіти — у фоні
   opsSync().catch(()=>{}); // повна копія історії — раз на 12 годин
 })();
-document.addEventListener('visibilitychange',()=>{ if(!document.hidden && !DEMO()){ setSync(true); Promise.all([loadDict(),loadMonth()]).then(()=>{ render(); setSync(false); }).catch(()=>setSync(false)); } });
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden && !DEMO()){ setSync(true); boot().then(()=>setSync(false)); } });
 function setSync(on){ $('#syncBtn').classList.toggle('spin',on); }
 if('serviceWorker' in navigator && location.protocol==='https:') navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>{ r.update(); document.addEventListener('visibilitychange',()=>{ if(!document.hidden) r.update(); }); }).catch(()=>{});
 if('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('controllerchange',()=>{ if(!window.__reloaded){ window.__reloaded=true; location.reload(); } });
